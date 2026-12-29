@@ -1,0 +1,37 @@
+# Shorts Queue
+
+Batch gameplay clips from your browser to YouTube. The site uses static GitHub Pages hosting. Video files are read on your device and sent directly to Google during upload. Queue metadata and upload progress stay in your browser.
+
+**Site:** [lyonzheng.github.io/shorts-queue](https://lyonzheng.github.io/shorts-queue/)
+
+## Deploy
+
+Create the public GitHub repository `lyonzheng/shorts-queue`. Push the reviewed source to `main`, then open **Settings → Pages**. Under **Build and deployment**, select **Deploy from a branch**, then **main** and **/ (root)**. Save and check the deployment under **Actions**. GitHub Pages serves this folder directly with no build step.
+
+## Configure Google Cloud
+
+1. Open [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com?project=youtube-project-519219) for `youtube-project-519219` and select **Enable** if needed.
+2. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview?project=youtube-project-519219). Complete **Branding** and **Audience** if prompted. For an external app in testing, add the Google account that manages the channel under **Audience → Test users**.
+3. Under **Data Access**, add `https://www.googleapis.com/auth/youtube.upload` for uploads and `https://www.googleapis.com/auth/youtube.readonly` to identify the signed-in YouTube channel.
+4. Open [Clients](https://console.cloud.google.com/auth/clients?project=youtube-project-519219). Create or edit a **Web application** client. Add `https://lyonzheng.github.io` to **Authorized JavaScript origins**. Keep the repository path out of the origin. The browser token flow uses no redirect URI.
+5. Enter the **Client ID** in Shorts Queue and select **Connect YouTube**. Allow both permissions and confirm the displayed channel. The client ID is saved in your browser after a successful connection. Keep any client secret or credentials download out of the project.
+6. For an initial test, import **one** non-sensitive clip, pick the correct audience, keep **Private uploads** selected, and confirm the upload. Verify the video and its visibility in YouTube Studio before trying a scheduled or bulk upload.
+
+## Queue and recovery
+
+- Import a folder or select multiple files. Clips sort by filename in numeric order. Use **Apply to queue** to bulk edit unstarted clips, then review titles, audience, and release times.
+- Browse and edit the saved queue offline after the app has cached successfully. Sign-in and uploading require internet. Opening the HTML directly from disk is unsupported.
+- Keep the tab open while transferring files. **Pause after current chunk** stops at a request boundary. After a refresh or browser restart, reconnect and select the original files through the same picker and folder. File names, sizes, and modification timestamps identify the saved entries. The app keeps a local record of completed entries after you clear them from view.
+- If the connection drops or Google access expires, reconnect as needed and start again. The app checks the existing YouTube upload session before sending more bytes. If the session expires after a final chunk might have been accepted, check YouTube Studio for the clip. The app blocks automatic restart for that entry to avoid a duplicate.
+- If a scheduled release passes before transfer finishes, check Studio and review the queue. The browser displays times in its local zone. The release interval is elapsed hours, which can shift the local time after a daylight saving change.
+- Keep your browser site data intact while uploads are pending. Browser access tokens stay in memory. Resumable session links stay in local browser storage alongside the queue.
+
+## Troubleshooting
+
+- **Origin mismatch** — verify the client type is Web application and its authorized origin is exactly `https://lyonzheng.github.io`. Open the deployed HTTPS site.
+- **Access blocked** — confirm you selected the intended Google account, it is listed as a test user if required, and its YouTube channel has upload access. OAuth consent restrictions are separate from YouTube API audits.
+- **Quota exceeded** — Google currently documents 100 `videos.insert` calls per day and per minute per project by default. The channel also has a separate daily upload limit. Keep the queue and retry after the applicable limit resets.
+- **Private or scheduled visibility differs from the request** — check the result in Studio. Current YouTube compliance documentation says unverified API projects can upload public or unlisted videos within default quota. Confirm actual scheduling behavior for this project with an approved test. Additional project quota requires an audit.
+- **Interrupted upload cannot resume** — confirm the same channel and file, then retry. If the browser cannot read YouTube's session or progress headers, keep the entry and check the error before retrying.
+
+[GitHub Pages source configuration](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) · [Google browser OAuth](https://developers.google.com/identity/oauth2/web/guides/use-token-model) · [YouTube upload limits](https://developers.google.com/youtube/data/reference/rest/v3/videos/insert) · [YouTube quota and audits](https://developers.google.com/youtube/data/guides/quota_and_compliance_audits)

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Queue</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://accounts.google.com/gsi/client" async></script>
+<script src="app.js" type="module"></script>
+</head>
+<body>
+<main>
+<header><h1>Shorts Queue</h1><p>Upload a folder of finished clips to YouTube.</p></header>
+<section aria-labelledby="account-title">
+<h2 id="account-title">YouTube account</h2>
+<form id="account"><label>Google OAuth client ID<input id="client" required placeholder="…apps.googleusercontent.com"></label><button>Connect YouTube</button></form>
+<p id="channel">No channel connected</p>
+<details><summary>Google Cloud setup</summary><p>Enable YouTube Data API v3, configure the consent screen, add yourself as a test user if needed, and create a Web application OAuth client. Add this site’s origin to Authorized JavaScript origins.</p><p id="origin"></p></details>
+</section>
+<section aria-labelledby="batch-title">
+<h2 id="batch-title">Batch settings</h2>
+<div class="fields">
+<label>Choose folder<input id="folder" type="file" webkitdirectory multiple></label>
+<label>Choose files<input id="files" type="file" accept="video/*,.mkv" multiple></label>
+<label>Title template<input id="template" value="{filename}"></label>
+<label>Release mode<select id="mode"><option value="private">Private uploads</option><option value="schedule">Scheduled public releases</option></select></label>
+<div id="schedule" hidden><label>First release (local time)<input id="first" type="datetime-local"></label><label>Hours between releases<input id="interval" type="number" min="1" step="1" value="24"></label></div>
+<label>Audience<select id="audience"><option value="">Select an audience</option><option value="no">Not made for kids</option><option value="yes">Made for kids</option></select></label>
+<label class="wide">Shared description<textarea id="description" rows="3"></textarea></label>
+</div>
+<p class="muted">Use {filename} and {number} in titles. Applying settings updates clips that haven’t started.</p>
+<button type="button" id="apply">Apply to queue</button>
+</section>
+<section aria-labelledby="queue-title">
+<div class="bar"><h2 id="queue-title">Upload queue</h2><span id="count"></span></div>
+<div class="actions"><button id="start">Start uploads</button><button id="pause" disabled>Pause after current chunk</button><button id="prune">Remove uploaded</button></div>
+<p id="status" role="status" aria-live="polite"></p>
+<div class="table"><table><thead><tr><th>Clip</th><th>Title</th><th>Release</th><th>Status</th><th>Action</th></tr></thead><tbody id="queue"></tbody></table></div>
+</section>
+</main>
+</body>
+</html>

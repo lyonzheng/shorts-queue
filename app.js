@@ -1,0 +1,400 @@
+import { CHUNK, clipKey, titleFor, nextOffset, metadataFor } from './queue.mjs';
+
+const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
+const fileMap = new Map();
+let completed = {};
+const database = indexedDB.open('shorts-queue', 1);
+database.onupgradeneeded = () => database.result.createObjectStore('workspace');
+const db = new Promise((resolve, reject) => {
+  database.onsuccess = () => resolve(database.result);
+  database.onerror = () => reject(database.error);
+});
+let clips = [];
+let channel;
+let accessToken;
+let tokenExpiry = 0;
+let running = false;
+let paused = false;
+
+function message(text) { ui.status.textContent = text; }
+
+async function storage(mode, operation) {
+  const transaction = (await db).transaction('workspace', mode);
+  const request = operation(transaction.objectStore('workspace'));
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+const load = () => storage('readonly', store => store.get('queue'));
+const save = () => storage('readwrite', store => store.put({ clips, completed }, 'queue'));
+async function restore() {
+  const saved = await load();
+  clips = Array.isArray(saved) ? saved : saved?.clips || [];
+  completed = saved?.completed || {};
+}
+
+async function exclusive(action) {
+  if (!navigator.locks) throw new Error('Open this HTTPS site in a current version of Chrome or Edge.');
+  return navigator.locks.request('shorts-queue-workspace', { ifAvailable: true }, async lock => {
+    if (!lock) throw new Error('The queue is busy in another tab. Try again after it finishes.');
+    await restore();
+    await action();
+    render();
+  });
+}
+
+function attempt(action) {
+  return async event => {
+    event?.preventDefault();
+    try { await action(event); }
+    catch (error) { message(error.message); }
+  };
+}
+
+function render() {
+  ui.count.textContent = clips.filter(clip => clip.videoId).length + ' / ' + clips.length + ' uploaded';
+  ui.start.disabled = running || !channel || !clips.some(clip => !clip.videoId);
+  ui.pause.disabled = !running || paused;
+  for (const input of [ui.files, ui.folder, ui.apply, ui.prune, ui.client, ui.account.querySelector('button')]) {
+    input.disabled = running;
+  }
+  ui.queue.replaceChildren();
+  for (const clip of clips) {
+    const row = ui.queue.insertRow();
+    row.insertCell().textContent = clip.path;
+    const title = document.createElement('input');
+    title.value = clip.title;
+    title.setAttribute('aria-label', 'Title for ' + clip.path);
+    title.disabled = running || Boolean(clip.session || clip.videoId);
+    title.onchange = attempt(() => exclusive(async () => {
+      const current = clips.find(item => item.key === clip.key);
+      if (current && !current.session && !current.videoId) {
+        current.title = title.value.trim();
+        await save();
+      }
+    }));
+    row.insertCell().append(title);
+    row.insertCell().textContent = clip.release ? new Date(clip.release).toLocaleString() : 'Private';
+    const state = row.insertCell();
+    if (clip.videoId) {
+      const link = document.createElement('a');
+      link.href = 'https://studio.youtube.com/video/' + encodeURIComponent(clip.videoId) + '/edit';
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'Uploaded';
+      state.append(link);
+    } else {
+      state.textContent = clip.note || (fileMap.has(clip.key) ? 'Ready' : 'Re-select file');
+      if (clip.offset) {
+        const progress = document.createElement('progress');
+        progress.max = clip.size;
+        progress.value = clip.offset;
+        progress.setAttribute('aria-label', 'Upload progress');
+        state.append(progress);
+      }
+    }
+    const actions = row.insertCell();
+    if (!clip.videoId && !clip.session) {
+      const remove = document.createElement('button');
+      remove.textContent = 'Remove';
+      remove.disabled = running;
+      remove.onclick = attempt(() => exclusive(async () => {
+        clips = clips.filter(item => item.key !== clip.key || item.session || item.videoId);
+        await save();
+      }));
+      actions.append(remove);
+    }
+  }
+}
+
+function settings() {
+  const first = new Date(ui.first.value).getTime();
+  const interval = Number(ui.interval.value);
+  const scheduled = ui.mode.value === 'schedule';
+  if (scheduled && (!Number.isFinite(first) || first <= Date.now() || !Number.isSafeInteger(interval) || interval < 1)) {
+    throw new Error('Choose a future first release and a whole number of hours between releases.');
+  }
+  return {
+    template: ui.template.value,
+    description: ui.description.value,
+    kids: ui.audience.value ? ui.audience.value === 'yes' : null,
+    release: index => scheduled ? new Date(first + index * interval * 3600000).toISOString() : null,
+  };
+}
+
+function applySettings(clip, config, index) {
+  Object.assign(clip, {
+    title: titleFor(config.template, clip.name, index),
+    description: config.description,
+    kids: config.kids,
+    release: config.release(index),
+  });
+}
+
+async function importFiles(files) {
+  const selected = [...files].filter(file => file.size && /\.(mp4|webm|mov|m4v|mkv|avi|mpeg|mpg|wmv)$/i.test(file.name));
+  selected.sort((a, b) => (a.webkitRelativePath || a.name)
+    .localeCompare(b.webkitRelativePath || b.name, undefined, { numeric: true }));
+  if (!selected.length) throw new Error('No supported video files were selected.');
+  await exclusive(async () => {
+    const known = new Set(clips.map(clip => clip.key));
+    const config = selected.some(file => !known.has(clipKey(file)) && !completed[clipKey(file)]) ? settings() : null;
+    for (const file of selected) {
+      const key = clipKey(file);
+      fileMap.set(key, file);
+      if (known.has(key) || completed[key]) continue;
+      const clip = { key, name: file.name, path: file.webkitRelativePath || file.name, size: file.size };
+      applySettings(clip, config, clips.length);
+      clips.push(clip);
+      known.add(key);
+    }
+    await save();
+    message('Selected ' + selected.length + ' video file(s). Previously uploaded files cleared from the queue stay excluded.');
+  });
+}
+
+function checkToken() {
+  if (!accessToken || Date.now() >= tokenExpiry) throw new Error('Reconnect YouTube to refresh access, then start the queue again.');
+}
+
+function googleFetch(url, options = {}) {
+  checkToken();
+  return fetch(url, {
+    ...options,
+    headers: { ...options.headers, Authorization: 'Bearer ' + accessToken },
+  });
+}
+
+async function responseError(response) {
+  const body = await response.json().catch(() => ({}));
+  const reason = body.error?.errors?.[0]?.reason;
+  if (reason === 'uploadLimitExceeded' || reason === 'quotaExceeded' || reason === 'dailyLimitExceeded') {
+    return new Error('YouTube’s upload limit was reached. Keep the queue and try again after the limit resets.');
+  }
+  if (response.status === 401) {
+    accessToken = null;
+    channel = null;
+    ui.channel.textContent = 'Access expired. Reconnect YouTube.';
+    return new Error('Google access expired. Reconnect YouTube and start the queue again.');
+  }
+  return new Error(body.error?.message || 'YouTube returned HTTP ' + response.status + '. Start again to retry.');
+}
+
+const youtubeScopes = [
+  'https://www.googleapis.com/auth/youtube.upload',
+  'https://www.googleapis.com/auth/youtube.readonly',
+];
+
+async function connect() {
+  const clientId = ui.client.value.trim();
+  if (!clientId.endsWith('.apps.googleusercontent.com')) throw new Error('Enter a Google Web application OAuth client ID.');
+  if (!window.google?.accounts?.oauth2) throw new Error('Google sign-in is still loading or blocked by the browser.');
+  channel = null;
+  accessToken = null;
+  ui.channel.textContent = 'Connecting…';
+  render();
+  try {
+    const token = await new Promise((resolve, reject) => {
+      const client = google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: youtubeScopes.join(' '),
+        include_granted_scopes: false,
+        callback: result => result.error ? reject(new Error(result.error_description || result.error)) : resolve(result),
+        error_callback: result => reject(new Error(result.message || result.type)),
+      });
+      client.requestAccessToken({ prompt: 'select_account' });
+    });
+    if (!google.accounts.oauth2.hasGrantedAllScopes(token, ...youtubeScopes)) {
+      throw new Error('Allow YouTube upload and read-only channel access to connect.');
+    }
+    accessToken = token.access_token;
+    tokenExpiry = Date.now() + Number(token.expires_in) * 1000 - 15000;
+    const response = await googleFetch('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true&maxResults=50');
+    if (!response.ok) throw await responseError(response);
+    const data = await response.json();
+    if (data.items?.length !== 1) throw new Error('Authorize an account with exactly one accessible YouTube channel.');
+    const [item] = data.items;
+    channel = { id: item.id, title: item.snippet.title };
+    localStorage.setItem('shorts-client-id', clientId);
+    ui.channel.textContent = 'Connected to ' + channel.title + ' (' + channel.id + ')';
+  } catch (error) {
+    accessToken = null;
+    channel = null;
+    ui.channel.textContent = 'No channel connected';
+    throw error;
+  } finally {
+    render();
+  }
+}
+
+function validate(clip, sending = false) {
+  if (!fileMap.has(clip.key)) throw new Error('Re-select the original file for ' + clip.path + '.');
+  if (clip.channelId && clip.channelId !== channel.id) throw new Error('Reconnect the original channel for ' + clip.path + '.');
+  if (!clip.title || [...clip.title].length > 100 || /[<>]/.test(clip.title)) {
+    throw new Error('Use a title between 1 and 100 characters without angle brackets for ' + clip.path + '.');
+  }
+  if (new TextEncoder().encode(clip.description).length > 5000) throw new Error('Description exceeds 5,000 bytes.');
+  if (clip.kids === null) throw new Error('Select an audience and apply settings before uploading.');
+  if ((sending || !clip.session) && clip.release && Date.parse(clip.release) <= Date.now()) {
+    throw new Error(clip.session ? 'The scheduled time passed during upload. Check YouTube Studio before proceeding with this clip.' : 'Choose a future release for ' + clip.path + '.');
+  }
+}
+
+async function startSession(clip, file) {
+  const response = await googleFetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Upload-Content-Length': String(file.size),
+      'X-Upload-Content-Type': file.type || 'application/octet-stream',
+    },
+    body: JSON.stringify(metadataFor(clip)),
+  });
+  if (!response.ok) throw await responseError(response);
+  const location = response.headers.get('Location');
+  if (!location) throw new Error('The browser could not read YouTube’s resumable upload URL.');
+  const session = new URL(location, 'https://www.googleapis.com');
+  if (session.protocol !== 'https:' || !['www.googleapis.com', 'youtube.googleapis.com'].includes(session.hostname)) {
+    throw new Error('YouTube returned an unexpected upload host.');
+  }
+  Object.assign(clip, { session: session.href, channelId: channel.id, offset: 0 });
+  await save();
+}
+
+async function uploadResponse(response, clip) {
+  if (response.status === 308) {
+    const offset = nextOffset(response.headers.get('Range'), clip.size);
+    if (offset < (clip.offset || 0)) {
+      throw new Error('YouTube did not expose a usable resume position. The queue kept your existing progress.');
+    }
+    clip.offset = offset;
+    clip.finalSent = false;
+  } else if (response.ok) {
+    const uploaded = await response.json();
+    if (!uploaded.id) throw new Error('YouTube did not return a video ID. Check Studio before retrying.');
+    Object.assign(clip, { videoId: uploaded.id, offset: clip.size, session: null, finalSent: false, note: '' });
+  } else {
+    throw await responseError(response);
+  }
+  await save();
+}
+
+async function upload(clip) {
+  const file = fileMap.get(clip.key);
+  if (clip.session) {
+    const response = await googleFetch(clip.session, {
+      method: 'PUT',
+      headers: { 'Content-Range': 'bytes */' + clip.size },
+    });
+    if (response.status === 404 || response.status === 410) {
+      if (clip.finalSent) throw new Error('Upload outcome is uncertain. Check YouTube Studio before taking any further action on this clip.');
+      Object.assign(clip, { session: null, offset: 0 });
+      await save();
+      validate(clip);
+    } else {
+      await uploadResponse(response, clip);
+    }
+  }
+  if (paused || clip.videoId) return;
+  if (!clip.session) await startSession(clip, file);
+
+  while (!paused && !clip.videoId) {
+    validate(clip, true);
+    const start = clip.offset;
+    const end = Math.min(start + CHUNK, file.size);
+    checkToken();
+    if (end === file.size) {
+      clip.finalSent = true;
+      await save();
+    }
+    const response = await googleFetch(clip.session, {
+      method: 'PUT',
+      headers: { 'Content-Range': 'bytes ' + start + '-' + (end - 1) + '/' + file.size },
+      body: file.slice(start, end, file.type || 'application/octet-stream'),
+    });
+    await uploadResponse(response, clip);
+    if (clip.offset <= start) throw new Error('YouTube did not acknowledge the chunk. Start again to resume.');
+    render();
+  }
+}
+
+async function runQueue() {
+  if (running || !channel) return;
+  checkToken();
+  await exclusive(async () => {
+    const pending = clips.filter(clip => !clip.videoId);
+    if (!pending.length) return;
+    pending.forEach(clip => validate(clip));
+    if (!confirm('Upload ' + pending.length + ' clip(s) to ' + channel.title + '? Review the release column before confirming.')) return;
+    running = true;
+    paused = false;
+    render();
+    try {
+      for (const clip of pending) {
+        if (paused) break;
+        message('Uploading ' + clip.path + ' to ' + channel.title + '…');
+        clip.note = '';
+        try { await upload(clip); }
+        catch (error) {
+          clip.note = error.message;
+          await save();
+          throw error;
+        }
+      }
+      message(paused ? 'Queue paused. Start uploads to resume.' : 'All queued clips have been uploaded.');
+    } finally {
+      running = false;
+      render();
+    }
+  });
+}
+
+ui.origin.textContent = 'Authorized origin: ' + location.origin;
+ui.account.onsubmit = attempt(connect);
+ui.mode.onchange = () => { ui.schedule.hidden = ui.mode.value !== 'schedule'; };
+for (const picker of [ui.folder, ui.files]) {
+  picker.onchange = attempt(async () => {
+    const selected = [...picker.files];
+    picker.value = '';
+    await importFiles(selected);
+  });
+}
+ui.apply.onclick = attempt(() => exclusive(async () => {
+  const config = settings();
+  const editable = clips.filter(clip => !clip.session && !clip.videoId);
+  editable.forEach((clip, index) => applySettings(clip, config, index));
+  await save();
+  message('Settings applied to ' + editable.length + ' unstarted clip(s).');
+}));
+ui.prune.onclick = attempt(() => exclusive(async () => {
+  for (const clip of clips) {
+    if (clip.videoId) completed[clip.key] = clip.videoId;
+  }
+  clips = clips.filter(clip => !clip.videoId);
+  await save();
+}));
+ui.start.onclick = attempt(runQueue);
+ui.pause.onclick = () => {
+  paused = true;
+  ui.pause.disabled = true;
+  message('Pausing after the current request…');
+};
+
+try {
+  ui.client.value = localStorage.getItem('shorts-client-id') || '';
+  await restore();
+  render();
+} catch (error) {
+  message('Could not open browser storage: ' + error.message);
+  ui.start.disabled = true;
+}
+
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('./sw.js').catch(() => {
+    message('Offline startup could not be enabled. Queue changes still save in this browser.');
+  });
+}
