@@ -53,3 +53,11 @@ Channel data loads when requested and stays in memory. The calendar can display 
 Use **Move up**, **Move down**, **Sort pending uploads**, or **Reverse pending order** in the queue. Sort by embedded video creation date for supported MP4 and MOV files. Where it is missing, the browser supplies the file modification date. Re-select older queue items to read embedded dates for them. Started and completed entries keep their positions, and existing release dates stay with each clip. To assign new titles and release slots in the new order, review your batch settings and select **Apply to queue**.
 
 After a successful connection, the dashboard remembers the selected channel and offers a one-click reconnect. You can enter a Google account email in Settings as an optional account hint. Use **Switch account** to show the account picker again. Shorts Queue verifies the returned channel ID before reconnecting and keeps OAuth tokens in memory. Google requires a user action to obtain a fresh token after refresh or expiry and may show a consent prompt.
+
+## Tab and device sync
+
+Tabs on the same site in the same browser profile share the IndexedDB queue. Updates appear in other tabs as edits or upload progress are saved. The browser lock limits queue writes to one tab at a time. Each tab keeps its own file handles and Google access token.
+
+For read-only previews across browsers or devices, enable the [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com?project=youtube-project-519219), then select **Share read-only queue progress across devices with Google Drive** in Settings and reconnect on each device with the same Google and YouTube account. This option requests `drive.appdata`, which lets Shorts Queue store its own app data. Open **Other devices** for snapshots, or use **Sync now** to publish this device's current queue and refresh the list.
+
+Each device stores its own preview, so changes from another device do not overwrite the local queue. Only clip titles, release dates, sizes, and progress states are included. Original videos, file paths, OAuth tokens, and resumable upload URLs stay local. Remote previews cannot start or resume uploads. Use the device and tab that hold the selected files to run the batch.

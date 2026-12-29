@@ -1,3 +1,4 @@
+import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
 import { dashboard, releaseAt } from './dashboard.mjs';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, reorderPending, fileDate } from './queue.mjs';
 
@@ -19,6 +20,30 @@ let paused = false;
 let activeClip;
 let remembered;
 let connecting = false;
+let writingQueue = false;
+let needsQueueRefresh = false;
+let refreshTimer;
+const queueEventKey = 'shorts-queue-change';
+const queueEvents = typeof BroadcastChannel === 'function' ? new BroadcastChannel(queueEventKey) : null;
+const deviceKey = 'shorts-queue-device';
+const deviceId = localStorage.getItem(deviceKey) || crypto.randomUUID();
+localStorage.setItem(deviceKey, deviceId);
+const deviceSync = driveQueueSync({
+  currentChannel: () => channel,
+  readQueue: async () => {
+    const stored = await load();
+    const entries = Array.isArray(stored) ? stored : stored?.clips || [];
+    return entries.filter(clip => !clip.channelId || clip.channelId === channel?.id);
+  },
+  device: deviceId,
+  request: async (url, options) => {
+    const response = await googleFetch(url, options);
+    if (!response.ok) throw await responseError(response);
+    return response.json();
+  },
+  show: showDeviceQueues,
+  status: text => { ui.deviceStatus.textContent = text; },
+});
 
 const renderDashboard = dashboard(ui, {
   currentClips: () => clips,
@@ -44,9 +69,82 @@ async function storage(mode, operation) {
 }
 
 const load = () => storage('readonly', store => store.get('queue'));
-const save = () => storage('readwrite', store => store.put({ clips, completed }, 'queue'));
-async function restore() {
-  const saved = await load();
+async function save() {
+  await storage('readwrite', store => store.put({ clips, completed }, 'queue'));
+  if (queueEvents) queueEvents.postMessage('changed');
+  else localStorage.setItem(queueEventKey, crypto.randomUUID());
+  deviceSync.schedule();
+}
+
+function requestQueueRefresh() {
+  needsQueueRefresh = true;
+  if (refreshTimer !== undefined) return;
+  refreshTimer = setTimeout(async () => {
+    refreshTimer = undefined;
+    if (writingQueue || ui.queue.contains(document.activeElement)) return;
+    if (!needsQueueRefresh) return;
+    needsQueueRefresh = false;
+    try {
+      const state = await load();
+      if (writingQueue) return requestQueueRefresh();
+      applyStoredQueue(state);
+      render();
+      ui.tabSyncStatus.textContent = 'Queue updated from shared browser storage.';
+    } catch (error) {
+      ui.tabSyncStatus.textContent = error.message;
+    }
+  }, 100);
+}
+
+if (queueEvents) queueEvents.onmessage = requestQueueRefresh;
+window.addEventListener('storage', event => {
+  if (event.key === queueEventKey) requestQueueRefresh();
+});
+window.addEventListener('focus', requestQueueRefresh);
+ui.queue.addEventListener('focusout', () => {
+  if (needsQueueRefresh) requestQueueRefresh();
+});
+
+function showDeviceQueues(queues) {
+  ui.deviceQueues.replaceChildren();
+  for (const snapshot of queues) {
+    const card = document.createElement('article');
+    card.className = 'comment';
+    const heading = document.createElement('h3');
+    heading.textContent = 'Device ' + String(snapshot.device).slice(0, 8);
+    const time = document.createElement('p');
+    time.textContent = 'Last synced ' + new Date(snapshot.updatedAt).toLocaleString();
+    const list = document.createElement('ul');
+    list.className = 'dashboard-list';
+    for (const clip of snapshot.clips) {
+      const row = document.createElement('li');
+      const release = clip.release ? ' · ' + new Date(clip.release).toLocaleString() : '';
+      const progress = clip.state === 'Started' && clip.size ? ' · ' + Math.round(100 * clip.offset / clip.size) + '%' : '';
+      row.textContent = clip.title + ' · ' + clip.state + progress + release;
+      list.append(row);
+    }
+    if (!list.children.length) {
+      const empty = document.createElement('li');
+      empty.textContent = 'Queue is empty.';
+      list.append(empty);
+    }
+    card.append(heading, time, list);
+    ui.deviceQueues.append(card);
+  }
+}
+
+ui.refreshDevices.onclick = async () => {
+  ui.refreshDevices.disabled = true;
+  try { await deviceSync.syncNow(); }
+  finally { ui.refreshDevices.disabled = false; }
+};
+document.querySelector('[data-view="devices-view"]').addEventListener('click', () => deviceSync.refresh());
+setInterval(() => {
+  if (!document.hidden && !ui['devices-view'].hidden && accessToken && Date.now() < tokenExpiry) {
+    void deviceSync.refresh();
+  }
+}, 30000);
+function applyStoredQueue(saved) {
   clips = Array.isArray(saved) ? saved : saved?.clips || [];
   completed = saved?.completed || {};
 }
@@ -55,9 +153,15 @@ async function exclusive(action) {
   if (!navigator.locks) throw new Error('Open this HTTPS site in a current version of Chrome or Edge.');
   return navigator.locks.request('shorts-queue-workspace', { ifAvailable: true }, async lock => {
     if (!lock) throw new Error('The queue is busy in another tab. Try again after it finishes.');
-    await restore();
-    await action();
-    render();
+    writingQueue = true;
+    try {
+      applyStoredQueue(await load());
+      await action();
+      render();
+    } finally {
+      writingQueue = false;
+      if (needsQueueRefresh) requestQueueRefresh();
+    }
   });
 }
 
@@ -81,7 +185,7 @@ function render() {
   ui.connectAccount.textContent = remembered ? 'Reconnect YouTube' : 'Connect YouTube';
   ui.dashboardConnect.textContent = label;
   ui.switchAccount.hidden = !remembered;
-  for (const control of [ui.client, ui.loginHint, ui.analyticsAccess, ui.connectAccount, ui.switchAccount, ui.dashboardConnect]) {
+  for (const control of [ui.client, ui.loginHint, ui.analyticsAccess, ui.deviceSync, ui.connectAccount, ui.switchAccount, ui.dashboardConnect]) {
     control.disabled = running || connecting;
   }
   const pending = clips.filter(canReorder);
@@ -244,7 +348,10 @@ async function connect(switching = false) {
   if (connecting || running) return;
   const clientId = ui.client.value.trim();
   const analytics = ui.analyticsAccess.checked;
-  const scopes = analytics ? [...youtubeScopes, 'https://www.googleapis.com/auth/yt-analytics.readonly'] : youtubeScopes;
+  const syncEnabled = ui.deviceSync.checked;
+  const scopes = [...youtubeScopes];
+  if (analytics) scopes.push('https://www.googleapis.com/auth/yt-analytics.readonly');
+  if (syncEnabled) scopes.push(DRIVE_SCOPE);
   if (!clientId.endsWith('.apps.googleusercontent.com')) throw new Error('Enter a Google Web application OAuth client ID.');
   if (!window.google?.accounts?.oauth2) throw new Error('Google sign-in is still loading or blocked by the browser.');
   const returning = !switching && remembered && remembered.clientId === clientId;
@@ -281,11 +388,12 @@ async function connect(switching = false) {
     if (returning && item.id !== remembered.id) {
       throw new Error('Google returned a different channel. Use Switch account and choose ' + remembered.title + '.');
     }
-    channel = { id: item.id, title: item.snippet.title, uploads: item.contentDetails?.relatedPlaylists?.uploads, stats: item.statistics, analytics };
+    channel = { id: item.id, title: item.snippet.title, uploads: item.contentDetails?.relatedPlaylists?.uploads, stats: item.statistics, analytics, driveSync: syncEnabled };
     if (switching && remembered?.id !== channel.id && hint === remembered?.hint) ui.loginHint.value = '';
-    remembered = { id: channel.id, title: channel.title, clientId, hint: ui.loginHint.value.trim(), analytics };
+    remembered = { id: channel.id, title: channel.title, clientId, hint: ui.loginHint.value.trim(), analytics, driveSync: syncEnabled };
     localStorage.setItem('shorts-client-id', clientId);
     localStorage.setItem('shorts-last-channel', JSON.stringify(remembered));
+    deviceSync.schedule();
     ui.channel.textContent = 'Connected to ' + channel.title + ' (' + channel.id + ')';
     document.querySelector('[data-view="dashboard-view"]').click();
   } catch (error) {
@@ -485,8 +593,9 @@ try {
   if (remembered) {
     ui.loginHint.value = remembered.hint || '';
     ui.analyticsAccess.checked = Boolean(remembered.analytics);
+    ui.deviceSync.checked = Boolean(remembered.driveSync);
   }
-  await restore();
+  applyStoredQueue(await load());
   render();
 } catch (error) {
   message('Could not open browser storage: ' + error.message);

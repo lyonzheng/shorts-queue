@@ -18,6 +18,7 @@
 <button data-view="content-view">Content</button>
 <button data-view="queue-view" class="subnav">Upload queue</button>
 <button data-view="calendar-view" class="subnav">Calendar</button>
+<button data-view="devices-view" class="subnav">Other devices</button>
 <button data-view="analytics-view">Analytics</button>
 <button data-view="comments-view">Comments</button>
 <button data-view="settings-view">Settings</button>
@@ -63,6 +64,7 @@
 <form id="account"><label>Google OAuth client ID<input id="client" required placeholder="…apps.googleusercontent.com"></label><button id="connectAccount">Connect YouTube</button><button id="switchAccount" type="button" hidden>Switch account</button></form>
 <label>Google account email for reconnecting (optional)<input id="loginHint" form="account" type="email" autocomplete="email"></label>
 <label class="analytics-access"><input id="analyticsAccess" type="checkbox"> Connect with YouTube Analytics access</label>
+<label class="analytics-access"><input id="deviceSync" type="checkbox"> Share read-only queue progress across devices with Google Drive</label>
 <p id="channel">No channel connected</p>
 <details><summary>Google Cloud setup</summary><p>Enable YouTube Data API v3, configure the consent screen, add yourself as a test user if needed, and create a Web application OAuth client. Add this site’s origin to Authorized JavaScript origins.</p><p id="origin"></p></details>
 </section>
@@ -86,10 +88,16 @@
 <div class="actions"><button id="start">Start uploads</button><button id="pause" disabled>Pause after current chunk</button><button id="prune">Remove uploaded</button></div>
 <div class="actions queue-order"><label>Upload order<select id="queueOrder"><option value="oldest">Creation date · oldest first</option><option value="newest">Creation date · newest first</option><option value="filename">Filename · A to Z</option></select></label><button id="sortQueue">Sort pending uploads</button><button id="reverseQueue">Reverse pending order</button></div>
 <p class="muted">Sorting uses the video creation timestamp when available, otherwise the file modification date. Release dates stay with their clips.</p>
-<p id="status" role="status" aria-live="polite"></p>
+<p id="status" role="status" aria-live="polite"></p><p id="tabSyncStatus" class="muted" role="status"></p>
 <div class="table"><table><thead><tr><th>Clip</th><th>File date</th><th>Title</th><th>Release</th><th>Status</th><th>Action</th></tr></thead><tbody id="queue"></tbody></table></div>
 </section>
 </div>
+<section id="devices-view" hidden aria-labelledby="devices-title">
+<div class="bar"><h2 id="devices-title">Other device queues</h2><button id="refreshDevices">Sync now</button></div>
+<p>Queue previews are read-only. Start or resume uploads on the device that holds the original files.</p>
+<p id="deviceStatus" class="muted" role="status"></p>
+<div id="deviceQueues"></div>
+</section>
 <section id="calendar-view" hidden aria-labelledby="calendar-title">
 <div class="bar"><h2 id="calendar-title">Release calendar</h2><span>Eastern Time</span></div>
 <div class="actions"><button id="prevMonth">Previous month</button><button id="nextMonth">Next month</button><button id="todayMonth">This month</button></div>
