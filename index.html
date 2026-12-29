@@ -37,7 +37,7 @@
 <button class="text-button" data-go="content-view">Go to content</button>
 </section>
 <section aria-labelledby="overviewHeading">
-<div class="bar"><h2 id="overviewHeading">Channel overview</h2><span class="muted">Last 28 days</span></div>
+<div class="bar"><h2 id="overviewHeading">Channel overview</h2><span id="overviewPeriod" class="muted">Last 28 days</span></div>
 <div id="dashboardMetrics" class="card-content"><p class="muted">Connect with analytics access to see channel trends.</p></div>
 <button class="text-button" data-go="analytics-view">Go to analytics</button>
 </section>
@@ -96,15 +96,15 @@
 </section>
 <section id="content-view" hidden aria-labelledby="content-title">
 <h2 id="content-title">Channel content</h2>
-<div class="actions"><button id="loadContent">Refresh from YouTube</button><button id="moreContent" disabled>Load more</button></div>
+<div class="actions"><button id="loadContent">Refresh from YouTube</button><button id="moreContent" disabled>Load remaining history</button></div>
 <div class="fields"><label>Search loaded videos<input id="contentSearch" type="search"></label><label>Visibility<select id="contentFilter"><option value="">All</option><option>Public</option><option>Private</option><option>Scheduled</option><option>Unlisted</option></select></label></div>
 <p id="contentStatus" role="status"></p>
-<div class="table"><table><thead><tr><th>Title</th><th>Visibility</th><th>Date</th><th>Views</th><th>Likes</th><th>Comments</th></tr></thead><tbody id="contentRows"></tbody></table></div>
+<div class="table"><table><thead><tr><th>Title</th><th>Visibility</th><th>Date</th><th>Lifetime views</th><th>Likes</th><th>Comments</th></tr></thead><tbody id="contentRows"></tbody></table></div>
 </section>
 <section id="analytics-view" hidden aria-labelledby="analytics-title">
 <h2 id="analytics-title">Channel analytics</h2>
 <p>Select analytics access when connecting YouTube. Enable the YouTube Analytics API in the same Google Cloud project.</p>
-<div class="actions"><label>Period<select id="analyticsDays"><option value="7">Last 7 days</option><option value="28" selected>Last 28 days</option><option value="90">Last 90 days</option></select></label><label>Content<select id="analyticsType"><option value="">All content</option><option value="SHORTS">Shorts</option></select></label><button id="loadAnalytics">Load analytics</button><button id="downloadAnalytics" disabled>Download daily CSV</button></div>
+<div class="actions"><label>Period<select id="analyticsDays"><option value="7">Last 7 days</option><option value="28" selected>Last 28 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option><option value="custom">Custom dates</option></select></label><label>Content<select id="analyticsType"><option value="">All content</option><option value="SHORTS">Shorts</option></select></label><label id="analyticsFromField" hidden>From<input id="analyticsFrom" type="date"></label><label id="analyticsToField" hidden>To<input id="analyticsTo" type="date"></label><button id="loadAnalytics">Load analytics</button><button id="downloadAnalytics" disabled>Download daily CSV</button></div>
 <p id="analyticsStatus" role="status"></p>
 <div id="analyticsTotals" class="stats"></div>
 <h3>Top videos by views</h3>

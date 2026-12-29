@@ -73,6 +73,9 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   let channelKey;
   let videos = new Map();
   let nextContent;
+  let contentChannel;
+  let historyRequest;
+  let firstContentRequest;
   let nextComments;
   let commentTarget;
   let dailyReport;
@@ -84,6 +87,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     channelKey = id;
     videos = new Map();
     nextContent = nextComments = dailyReport = null;
+    contentChannel = null;
     for (const area of [ui.contentRows, ui.analyticsTotals, ui.analyticsRows, ui.commentRows]) area.replaceChildren();
     for (const status of [ui.contentStatus, ui.analyticsStatus, ui.commentStatus]) status.textContent = '';
     ui.moreContent.disabled = ui.moreComments.disabled = ui.downloadAnalytics.disabled = true;
@@ -162,7 +166,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
         number(video.statistics?.viewCount), number(video.statistics?.likeCount), number(video.statistics?.commentCount),
       ]);
     }
-    ui.moreContent.disabled = !nextContent;
+    ui.moreContent.disabled = Boolean(historyRequest) || !nextContent;
     renderCalendar();
   }
 
@@ -186,10 +190,57 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     }
     if (currentChannel() !== channel) return;
     if (!append) videos.clear();
-    for (const item of items) videos.set(item.id, item);
+    const byId = new Map(items.map(item => [item.id, item]));
+    for (const id of ids) {
+      if (byId.has(id)) videos.set(id, byId.get(id));
+    }
     nextContent = batch.nextPageToken;
+    contentChannel = channel;
     renderContent();
-    ui.contentStatus.textContent = videos.size + ' videos loaded' + (nextContent ? '. More available.' : '.');
+    ui.contentStatus.textContent = videos.size + ' channel videos loaded' + (nextContent ? '. More available.' : '.');
+  }
+
+  function loadFirstContent(channel) {
+    if (firstContentRequest?.channel === channel) return firstContentRequest.promise;
+    const job = { channel };
+    firstContentRequest = job;
+    job.promise = loadContent(false).finally(() => {
+      if (firstContentRequest === job) firstContentRequest = null;
+    });
+    return job.promise;
+  }
+
+  function loadHistory(refresh = false) {
+    const channel = currentChannel();
+    if (!channel) {
+      ui.contentStatus.textContent = 'Connect YouTube to load this channel’s existing videos and Shorts.';
+      return;
+    }
+    if (historyRequest?.channel === channel) return historyRequest.promise;
+    const job = { channel };
+    historyRequest = job;
+    job.promise = (async () => {
+      ui.loadContent.disabled = true;
+      ui.moreContent.disabled = true;
+      try {
+        if (refresh || contentChannel !== channel) await loadFirstContent(channel);
+        const seen = new Set();
+        while (currentChannel() === channel && nextContent) {
+          if (seen.has(nextContent)) throw new Error('YouTube returned the same history page twice. Refresh to retry.');
+          seen.add(nextContent);
+          await loadContent(true);
+        }
+      } catch (error) {
+        if (currentChannel() === channel) ui.contentStatus.textContent = error.message;
+      } finally {
+        if (historyRequest === job) {
+          historyRequest = null;
+          ui.loadContent.disabled = false;
+          ui.moreContent.disabled = Boolean(historyRequest) || !nextContent;
+        }
+      }
+    })();
+    return job.promise;
   }
 
   const metrics = ['views', 'estimatedMinutesWatched', 'averageViewDuration', 'subscribersGained'];
@@ -203,9 +254,15 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     const end = new Date();
     end.setUTCDate(end.getUTCDate() - 1);
     const start = new Date(end);
-    start.setUTCDate(start.getUTCDate() - Number(ui.analyticsDays.value) + 1);
+    const custom = ui.analyticsDays.value === 'custom';
+    if (!custom) start.setUTCDate(start.getUTCDate() - Number(ui.analyticsDays.value) + 1);
+    const firstDate = custom ? ui.analyticsFrom.value : dateKey(start);
+    const lastDate = custom ? ui.analyticsTo.value : dateKey(end);
+    if (!firstDate || !lastDate || firstDate > lastDate || lastDate > dateKey(Date.now())) {
+      throw new Error('Choose a valid start and end date through today.');
+    }
     const params = {
-      ids: 'channel==MINE', startDate: dateKey(start), endDate: dateKey(end), metrics: metrics.join(','),
+      ids: 'channel==MINE', startDate: firstDate, endDate: lastDate, metrics: metrics.join(','),
     };
     if (ui.analyticsType.value) params.filters = 'creatorContentType==' + ui.analyticsType.value;
     const report = extra => request('https://youtubeanalytics.googleapis.com/v2/reports?' + new URLSearchParams({ ...params, ...extra }));
@@ -275,7 +332,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       finally {
         button.disabled = false;
         if (more) more.disabled = false;
-        ui.moreContent.disabled = !nextContent;
+        ui.moreContent.disabled = Boolean(historyRequest) || !nextContent;
         ui.moreComments.disabled = !nextComments;
       }
     };
@@ -384,9 +441,22 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
 
   async function loadOverviewAnalytics(channel, version) {
     if (!channel.analytics) {
-      introduction(ui.dashboardMetrics, 'Enable analytics access in Settings and reconnect to see channel trends.');
+      const stats = element('div');
+      stats.className = 'dashboard-metrics';
+      for (const [label, value] of [
+        ['Channel views', channel.stats?.viewCount],
+        ['Public videos', channel.stats?.videoCount],
+        ['Subscribers', channel.stats?.hiddenSubscriberCount ? null : channel.stats?.subscriberCount],
+      ]) {
+        const item = element('div');
+        item.append(element('strong', number(value)), element('small', label));
+        stats.append(item);
+      }
+      ui.overviewPeriod.textContent = 'Lifetime totals';
+      ui.dashboardMetrics.replaceChildren(stats, element('small', 'Connect with analytics access for date-range reports.'));
       return;
     }
+    ui.overviewPeriod.textContent = 'Last 28 days';
     const date = days => dateKey(Date.now() - days * 86400000);
     const report = await request('https://youtubeanalytics.googleapis.com/v2/reports?' + new URLSearchParams({
       ids: 'channel==MINE', startDate: date(56), endDate: date(1), dimensions: 'day', sort: 'day',
@@ -459,7 +529,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     ui.dashboardRefresh.disabled = true;
     ui.dashboardStatus.textContent = 'Refreshing from YouTube…';
     const results = await Promise.allSettled([
-      loadContent(false).then(renderLatest),
+      (historyRequest?.channel === channel ? historyRequest.promise : loadFirstContent(channel)).then(renderLatest),
       loadOverviewAnalytics(channel, version),
       loadOverviewComments(channel, version),
     ]);
@@ -502,6 +572,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       ui[tab.dataset.view].hidden = !selected;
     }
     if (view === 'calendar-view') renderCalendar();
+    if (view === 'content-view') void loadHistory();
     if (view === 'dashboard-view') renderOverview();
   }
 
@@ -517,8 +588,11 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   ui.nextMonth.onclick = () => changeMonth(1);
   ui.todayMonth.onclick = () => { month = dateKey(Date.now()).slice(0, 7); renderCalendar(); };
   ui.contentSearch.oninput = ui.contentFilter.onchange = renderContent;
-  bind(ui.loadContent, ui.contentStatus, () => loadContent(false), ui.moreContent);
-  bind(ui.moreContent, ui.contentStatus, () => loadContent(true), ui.loadContent);
+  ui.loadContent.onclick = () => loadHistory(true);
+  ui.moreContent.onclick = () => loadHistory();
+  ui.analyticsDays.onchange = () => {
+    ui.analyticsFromField.hidden = ui.analyticsToField.hidden = ui.analyticsDays.value !== 'custom';
+  };
   bind(ui.loadAnalytics, ui.analyticsStatus, loadAnalytics);
   bind(ui.loadComments, ui.commentStatus, () => loadComments(false), ui.moreComments);
   bind(ui.moreComments, ui.commentStatus, () => loadComments(true), ui.loadComments);

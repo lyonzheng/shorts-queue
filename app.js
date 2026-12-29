@@ -228,12 +228,12 @@ async function connect() {
     }
     accessToken = token.access_token;
     tokenExpiry = Date.now() + Number(token.expires_in) * 1000 - 15000;
-    const response = await googleFetch('https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails&mine=true&maxResults=50');
+    const response = await googleFetch('https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails,statistics&mine=true&maxResults=50');
     if (!response.ok) throw await responseError(response);
     const data = await response.json();
     if (data.items?.length !== 1) throw new Error('Authorize an account with exactly one accessible YouTube channel.');
     const [item] = data.items;
-    channel = { id: item.id, title: item.snippet.title, uploads: item.contentDetails?.relatedPlaylists?.uploads, analytics };
+    channel = { id: item.id, title: item.snippet.title, uploads: item.contentDetails?.relatedPlaylists?.uploads, stats: item.statistics, analytics };
     localStorage.setItem('shorts-client-id', clientId);
     ui.channel.textContent = 'Connected to ' + channel.title + ' (' + channel.id + ')';
     document.querySelector('[data-view="dashboard-view"]').click();
