@@ -9,23 +9,63 @@
 <script src="app.js" type="module"></script>
 </head>
 <body>
+<header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> Shorts Queue</div><button class="primary" data-go="queue-view">Upload</button></header>
+<div class="workspace">
+<aside class="rail">
+<div id="railChannel" class="rail-channel">YouTube channel</div>
+<nav class="tabs" aria-label="Studio navigation">
+<button data-view="dashboard-view" aria-current="page">Dashboard</button>
+<button data-view="content-view">Content</button>
+<button data-view="queue-view" class="subnav">Upload queue</button>
+<button data-view="calendar-view" class="subnav">Calendar</button>
+<button data-view="analytics-view">Analytics</button>
+<button data-view="comments-view">Comments</button>
+<button data-view="settings-view">Settings</button>
+</nav>
+</aside>
 <main>
-<header><h1>Shorts Queue</h1><p>Upload a folder of finished clips to YouTube.</p></header>
-<section aria-labelledby="account-title">
+<div id="dashboard-view">
+<div class="dashboard-heading">
+<h1>Channel dashboard</h1>
+<div class="actions"><button id="dashboardConnect" data-go="settings-view">Connect YouTube</button><button id="dashboardRefresh" disabled>Refresh</button></div>
+</div>
+<p id="dashboardStatus" class="muted" role="status"></p>
+<div class="dashboard-grid">
+<section aria-labelledby="latestHeading">
+<h2 id="latestHeading">Latest upload</h2>
+<div id="latestUpload" class="card-content"><p class="muted">Connect YouTube to see your latest upload.</p></div>
+<button class="text-button" data-go="content-view">Go to content</button>
+</section>
+<section aria-labelledby="overviewHeading">
+<div class="bar"><h2 id="overviewHeading">Channel overview</h2><span class="muted">Last 28 days</span></div>
+<div id="dashboardMetrics" class="card-content"><p class="muted">Connect with analytics access to see channel trends.</p></div>
+<button class="text-button" data-go="analytics-view">Go to analytics</button>
+</section>
+<section aria-labelledby="upcomingHeading">
+<div class="bar"><h2 id="upcomingHeading">Upcoming releases</h2><span class="muted">Eastern Time</span></div>
+<div id="dashboardUpcoming" class="card-content"></div>
+<button class="text-button" data-go="calendar-view">Open calendar</button>
+</section>
+<section aria-labelledby="batchHeading">
+<h2 id="batchHeading">Upload progress</h2>
+<div id="dashboardQueue" class="card-content"></div>
+<div class="actions"><button class="text-button" data-go="queue-view">Open upload queue</button><button id="dashboardPause" hidden>Pause upload</button><button id="dashboardResume" hidden>Resume queue</button></div>
+</section>
+<section aria-labelledby="recentCommentsHeading">
+<h2 id="recentCommentsHeading">Recent comments</h2>
+<div id="dashboardComments" class="card-content"><p class="muted">Connect YouTube to load recent comments.</p></div>
+<button class="text-button" data-go="comments-view">Go to comments</button>
+</section>
+</div>
+</div>
+<section id="settings-view" hidden aria-labelledby="account-title">
 <h2 id="account-title">YouTube account</h2>
 <form id="account"><label>Google OAuth client ID<input id="client" required placeholder="…apps.googleusercontent.com"></label><button>Connect YouTube</button></form>
 <label class="analytics-access"><input id="analyticsAccess" type="checkbox"> Connect with YouTube Analytics access</label>
 <p id="channel">No channel connected</p>
 <details><summary>Google Cloud setup</summary><p>Enable YouTube Data API v3, configure the consent screen, add yourself as a test user if needed, and create a Web application OAuth client. Add this site’s origin to Authorized JavaScript origins.</p><p id="origin"></p></details>
 </section>
-<nav class="tabs" aria-label="Dashboard">
-<button data-view="queue-view" aria-pressed="true">Queue</button>
-<button data-view="calendar-view" aria-pressed="false">Calendar</button>
-<button data-view="content-view" aria-pressed="false">Content</button>
-<button data-view="analytics-view" aria-pressed="false">Analytics</button>
-<button data-view="comments-view" aria-pressed="false">Comments</button>
-</nav>
-<div id="queue-view">
+<div id="queue-view" hidden>
 <section aria-labelledby="batch-title">
 <h2 id="batch-title">Batch settings</h2>
 <div class="fields">
@@ -77,5 +117,6 @@
 <div id="commentRows"></div>
 </section>
 </main>
+</div>
 </body>
 </html>

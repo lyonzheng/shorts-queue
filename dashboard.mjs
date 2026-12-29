@@ -68,7 +68,7 @@ function videoId(input) {
   throw new Error('Enter a YouTube video ID, watch link, or Shorts link.');
 }
 
-export function dashboard(ui, { request, currentClips, currentChannel }) {
+export function dashboard(ui, { request, currentClips, currentChannel, uploadState }) {
   let month = dateKey(Date.now()).slice(0, 7);
   let channelKey;
   let videos = new Map();
@@ -281,16 +281,238 @@ export function dashboard(ui, { request, currentClips, currentChannel }) {
     };
   }
 
-  for (const button of tabs) {
-    button.onclick = () => {
-      for (const tab of tabs) {
-        const selected = tab === button;
-        tab.setAttribute('aria-pressed', String(selected));
-        ui[tab.dataset.view].hidden = !selected;
-      }
-      renderCalendar();
-    };
+  let overviewChannel;
+  let refreshVersion = 0;
+  const dashboardNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+
+  function introduction(container, message) {
+    const text = element('p', message);
+    text.className = 'muted';
+    container.replaceChildren(text);
   }
+
+  function renderUpcoming() {
+    const upcoming = Array.from(videos.values())
+      .filter(video => visibility(video) === 'Scheduled' && Date.parse(video.status.publishAt) > Date.now())
+      .map(video => ({ id: video.id, title: video.snippet.title, release: video.status.publishAt }));
+    const drafts = currentClips().filter(clip => clip.release && !clip.videoId);
+    const unverified = currentClips().filter(clip => clip.release && clip.videoId && !videos.has(clip.videoId));
+    ui.dashboardUpcoming.replaceChildren();
+    for (const [label, rows] of [['Scheduled on YouTube', upcoming], ['Local drafts', drafts], ['Awaiting YouTube confirmation', unverified]]) {
+      if (!rows.length) continue;
+      ui.dashboardUpcoming.append(element('h3', label));
+      const list = element('ul');
+      list.className = 'dashboard-list';
+      for (const item of [...rows].sort((a, b) => a.release.localeCompare(b.release)).slice(0, 5)) {
+        const row = element('li');
+        const id = item.videoId || item.id;
+        row.append(id ? studioLink(id, item.title) : element('span', item.title));
+        row.append(element('small', easternClock(item.release).replace('T', ' ')));
+        list.append(row);
+      }
+      ui.dashboardUpcoming.append(list);
+    }
+    if (!ui.dashboardUpcoming.children.length) {
+      introduction(ui.dashboardUpcoming, 'No dated drafts or upcoming releases in the loaded videos.');
+    }
+  }
+
+  function renderBatch() {
+    const clips = currentClips();
+    const { running, paused, activeClip } = uploadState();
+    ui.dashboardPause.hidden = !running;
+    ui.dashboardPause.disabled = paused;
+    ui.dashboardResume.hidden = running || !paused || !currentChannel() || !clips.some(clip => !clip.videoId);
+    if (!clips.length) {
+      introduction(ui.dashboardQueue, 'Your upload queue is empty.');
+      return;
+    }
+    const complete = clips.filter(clip => clip.videoId).length;
+    const pending = clips.filter(clip => !clip.videoId);
+    const current = activeClip || pending.find(clip => clip.session) || pending[0];
+    const progress = element('progress');
+    progress.max = clips.length;
+    progress.value = complete;
+    progress.setAttribute('aria-label', 'Batch progress');
+    ui.dashboardQueue.replaceChildren(element('p', complete + ' of ' + clips.length + ' clips uploaded'), progress);
+    if (current) {
+      const label = activeClip ? paused ? 'Pausing: ' : 'Uploading: ' : 'Next in queue: ';
+      ui.dashboardQueue.append(element('p', label + current.title));
+      if (activeClip) {
+        const clipProgress = element('progress');
+        clipProgress.max = current.size;
+        clipProgress.value = current.offset || 0;
+        clipProgress.setAttribute('aria-label', 'Current video transfer progress');
+        ui.dashboardQueue.append(clipProgress);
+      }
+      if (current.note) ui.dashboardQueue.append(element('p', current.note));
+    }
+  }
+
+  function safeThumbnail(video) {
+    const address = video.snippet.thumbnails?.medium?.url || video.snippet.thumbnails?.default?.url;
+    if (!address) return;
+    const url = new URL(address);
+    if (url.protocol !== 'https:' || !['i.ytimg.com', 'img.youtube.com'].includes(url.hostname)) return;
+    const image = element('img');
+    image.src = url.href;
+    image.alt = '';
+    image.className = 'latest-preview';
+    return image;
+  }
+
+  function renderLatest() {
+    const channel = currentChannel();
+    if (!channel) return introduction(ui.latestUpload, 'Connect YouTube to see your latest upload.');
+    const latest = videos.values().next().value;
+    if (!latest) return introduction(ui.latestUpload, 'No uploads have been loaded.');
+    const image = safeThumbnail(latest);
+    ui.latestUpload.replaceChildren();
+    if (image) ui.latestUpload.append(image);
+    const status = latest.status.uploadStatus;
+    const state = status && status !== 'processed' ? visibility(latest) + ' · ' + status : visibility(latest);
+    ui.latestUpload.append(studioLink(latest.id, latest.snippet.title), element('p', state));
+    const counters = element('div');
+    counters.className = 'dashboard-metrics';
+    for (const [label, key] of [['Views', 'viewCount'], ['Likes', 'likeCount'], ['Comments', 'commentCount']]) {
+      const metric = element('div');
+      metric.append(element('strong', number(latest.statistics?.[key])), element('small', label));
+      counters.append(metric);
+    }
+    ui.latestUpload.append(counters);
+  }
+
+  async function loadOverviewAnalytics(channel, version) {
+    if (!channel.analytics) {
+      introduction(ui.dashboardMetrics, 'Enable analytics access in Settings and reconnect to see channel trends.');
+      return;
+    }
+    const date = days => dateKey(Date.now() - days * 86400000);
+    const report = await request('https://youtubeanalytics.googleapis.com/v2/reports?' + new URLSearchParams({
+      ids: 'channel==MINE', startDate: date(56), endDate: date(1), dimensions: 'day', sort: 'day',
+      metrics: 'views,estimatedMinutesWatched,subscribersGained,subscribersLost',
+    }));
+    if (currentChannel() !== channel || version !== refreshVersion) return;
+    const rows = report.rows || [];
+    if (!rows.length) return introduction(ui.dashboardMetrics, 'YouTube has no analytics for this period yet.');
+    const currentRows = rows.filter(row => row[0] >= date(28));
+    const previousRows = rows.filter(row => row[0] < date(28));
+    if (!currentRows.length) return introduction(ui.dashboardMetrics, 'YouTube has no analytics for the last 28 days yet.');
+    const sums = list => list.reduce(([views, hours, subscribers], row) => [
+      views + row[1], hours + row[2] / 60, subscribers + row[3] - row[4],
+    ], [0, 0, 0]);
+    const previous = sums(previousRows);
+    const stats = element('div');
+    stats.className = 'dashboard-metrics';
+    sums(currentRows).forEach((value, index) => {
+      const item = element('div');
+      item.append(element('strong', dashboardNumber.format(value)), element('small', ['Views', 'Watch hours', 'Net subscribers'][index]));
+      if (previousRows.length) {
+        const delta = value - previous[index];
+        item.append(element('small', (delta > 0 ? '+' : '') + dashboardNumber.format(delta) + ' vs. prior period'));
+      }
+      stats.append(item);
+    });
+    const trend = element('div');
+    trend.className = 'trend';
+    trend.setAttribute('role', 'img');
+    trend.setAttribute('aria-label', 'Daily views, ' + currentRows[0][0] + ' to ' + currentRows.at(-1)[0]);
+    const max = Math.max(1, ...currentRows.map(row => row[1]));
+    for (const [day, views] of currentRows) {
+      const bar = element('span');
+      bar.style.height = views / max * 100 + '%';
+      bar.title = day + ' · ' + number(views) + ' views';
+      trend.append(bar);
+    }
+    const caption = element('small', 'Daily views through ' + currentRows.at(-1)[0]);
+    caption.className = 'muted';
+    ui.dashboardMetrics.replaceChildren(stats, trend, caption);
+  }
+
+  async function loadOverviewComments(channel, version) {
+    const data = await api('commentThreads', {
+      part: 'snippet', allThreadsRelatedToChannelId: channel.id, maxResults: 3, order: 'time', textFormat: 'plainText',
+    });
+    const items = data.items || [];
+    const ids = [...new Set(items.map(item => item.snippet.videoId).filter(Boolean))];
+    const details = await videoDetails(ids.filter(id => !videos.has(id))).catch(() => []);
+    if (currentChannel() !== channel || version !== refreshVersion) return;
+    if (!items.length) return introduction(ui.dashboardComments, 'No recent comments.');
+    const titles = new Map(details.map(video => [video.id, video.snippet.title]));
+    const list = element('ul');
+    list.className = 'dashboard-list';
+    for (const item of items) {
+      const comment = item.snippet.topLevelComment.snippet;
+      const id = item.snippet.videoId;
+      const row = element('li');
+      row.append(element('strong', comment.authorDisplayName), element('p', comment.textDisplay));
+      if (id) row.append(studioLink(id, videos.get(id)?.snippet.title || titles.get(id) || 'Open in Studio'));
+      list.append(row);
+    }
+    ui.dashboardComments.replaceChildren(list);
+  }
+
+  async function refreshOverview() {
+    const channel = currentChannel();
+    if (!channel) return;
+    const version = ++refreshVersion;
+    ui.dashboardRefresh.disabled = true;
+    ui.dashboardStatus.textContent = 'Refreshing from YouTube…';
+    const results = await Promise.allSettled([
+      loadContent(false).then(renderLatest),
+      loadOverviewAnalytics(channel, version),
+      loadOverviewComments(channel, version),
+    ]);
+    if (currentChannel() !== channel || version !== refreshVersion) return;
+    const containers = [ui.latestUpload, ui.dashboardMetrics, ui.dashboardComments];
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') introduction(containers[index], result.reason.message);
+    });
+    renderUpcoming();
+    ui.dashboardStatus.textContent = (results.some(result => result.status === 'fulfilled') ? 'Updated ' : 'Refresh attempted ')
+      + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    ui.dashboardRefresh.disabled = false;
+  }
+
+  function renderOverview() {
+    const channel = currentChannel();
+    ui.railChannel.textContent = channel?.title || 'YouTube channel';
+    ui.dashboardConnect.hidden = Boolean(channel);
+    renderUpcoming();
+    renderBatch();
+    if (overviewChannel === channel) return;
+    overviewChannel = channel;
+    if (channel) {
+      void refreshOverview();
+    } else {
+      refreshVersion++;
+      ui.dashboardRefresh.disabled = true;
+      ui.dashboardStatus.textContent = '';
+      renderLatest();
+      introduction(ui.dashboardMetrics, 'Connect with analytics access to see channel trends.');
+      introduction(ui.dashboardComments, 'Connect YouTube to load recent comments.');
+    }
+  }
+
+  function showView(view) {
+    for (const tab of tabs) {
+      const selected = tab.dataset.view === view;
+      if (selected) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+      ui[tab.dataset.view].hidden = !selected;
+    }
+    if (view === 'calendar-view') renderCalendar();
+    if (view === 'dashboard-view') renderOverview();
+  }
+
+  for (const button of tabs) button.onclick = () => showView(button.dataset.view);
+  for (const button of document.querySelectorAll('[data-go]')) button.onclick = () => showView(button.dataset.go);
+  ui.dashboardRefresh.onclick = refreshOverview;
+  ui.dashboardPause.onclick = () => ui.pause.click();
+  ui.dashboardResume.onclick = () => {
+    showView('queue-view');
+    ui.start.click();
+  };
   ui.prevMonth.onclick = () => changeMonth(-1);
   ui.nextMonth.onclick = () => changeMonth(1);
   ui.todayMonth.onclick = () => { month = dateKey(Date.now()).slice(0, 7); renderCalendar(); };
@@ -311,5 +533,8 @@ export function dashboard(ui, { request, currentClips, currentChannel }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  return renderCalendar;
+  return () => {
+    renderCalendar();
+    renderOverview();
+  };
 }

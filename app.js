@@ -16,10 +16,12 @@ let accessToken;
 let tokenExpiry = 0;
 let running = false;
 let paused = false;
+let activeClip;
 
 const renderDashboard = dashboard(ui, {
   currentClips: () => clips,
   currentChannel: () => channel,
+  uploadState: () => ({ running, paused, activeClip }),
   request: async url => {
     const response = await googleFetch(url);
     if (!response.ok) throw await responseError(response);
@@ -234,6 +236,7 @@ async function connect() {
     channel = { id: item.id, title: item.snippet.title, uploads: item.contentDetails?.relatedPlaylists?.uploads, analytics };
     localStorage.setItem('shorts-client-id', clientId);
     ui.channel.textContent = 'Connected to ' + channel.title + ' (' + channel.id + ')';
+    document.querySelector('[data-view="dashboard-view"]').click();
   } catch (error) {
     accessToken = null;
     channel = null;
@@ -349,7 +352,9 @@ async function runQueue() {
     try {
       for (const clip of pending) {
         if (paused) break;
-        message('Uploading ' + clip.path + ' to ' + channel.title + '…');
+        activeClip = clip;
+      renderDashboard();
+      message('Uploading ' + clip.path + ' to ' + channel.title + '…');
         clip.note = '';
         try { await upload(clip); }
         catch (error) {
@@ -360,6 +365,7 @@ async function runQueue() {
       }
       message(paused ? 'Queue paused. Start uploads to resume.' : 'All queued clips have been uploaded.');
     } finally {
+      activeClip = null;
       running = false;
       render();
     }
@@ -395,6 +401,7 @@ ui.pause.onclick = () => {
   paused = true;
   ui.pause.disabled = true;
   message('Pausing after the current request…');
+  renderDashboard();
 };
 
 try {

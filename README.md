@@ -38,6 +38,8 @@ Create the public GitHub repository `lyonzheng/shorts-queue`. Push the reviewed 
 
 ## YouTube dashboard
 
+The Dashboard shows the latest upload, channel metrics, upcoming releases, upload progress, and recent comments. Choose **Settings** to connect your channel. **Upload** opens the existing batch queue. Refresh reloads channel data without changing the queue.
+
 - **Queue** imports clips and previews release times before transferring them. New release slots use Eastern wall-clock time, including across daylight saving changes. Existing saved releases retain their exact timestamps. A skipped spring-forward slot needs a different time. An ambiguous fall-back slot uses its first occurrence.
 - **Calendar** shows dated local drafts and loaded YouTube videos. A local uploaded entry stays marked unverified until the Content view reads its status from YouTube.
 - **Content** loads the latest uploads and any completed queue items for the connected channel. Search and visibility filters apply to loaded results. Use **Load more** for older items, or open a video in Studio to edit it.
