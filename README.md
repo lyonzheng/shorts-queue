@@ -47,3 +47,9 @@ The Dashboard shows the latest upload, channel metrics, upcoming releases, uploa
 - **Comments** reads recent channel comments or the comments on a supplied video ID or link. Use Studio for replies. Google disables reads for videos with comments turned off.
 
 Channel data loads when requested and stays in memory. The calendar can display saved local dates offline. A browser-only app cannot refresh reports or continue transfers after its tab closes. Already accepted YouTube schedules run on YouTube.
+
+## Upload order and reconnecting
+
+Use **Move up**, **Move down**, **Sort pending uploads**, or **Reverse pending order** in the queue. Sort by embedded video creation date for supported MP4 and MOV files. Where it is missing, the browser supplies the file modification date. Re-select older queue items to read embedded dates for them. Started and completed entries keep their positions, and existing release dates stay with each clip. To assign new titles and release slots in the new order, review your batch settings and select **Apply to queue**.
+
+After a successful connection, the dashboard remembers the selected channel and offers a one-click reconnect. You can enter a Google account email in Settings as an optional account hint. Use **Switch account** to show the account picker again. Shorts Queue verifies the returned channel ID before reconnecting and keeps OAuth tokens in memory. Google requires a user action to obtain a fresh token after refresh or expiry and may show a consent prompt.

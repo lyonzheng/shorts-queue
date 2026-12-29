@@ -27,7 +27,7 @@
 <div id="dashboard-view">
 <div class="dashboard-heading">
 <h1>Channel dashboard</h1>
-<div class="actions"><button id="dashboardConnect" data-go="settings-view">Connect YouTube</button><button id="dashboardRefresh" disabled>Refresh</button></div>
+<div class="actions"><button id="dashboardConnect" type="button">Connect YouTube</button><button id="dashboardRefresh" disabled>Refresh</button></div>
 </div>
 <p id="dashboardStatus" class="muted" role="status"></p>
 <div class="dashboard-grid">
@@ -60,7 +60,8 @@
 </div>
 <section id="settings-view" hidden aria-labelledby="account-title">
 <h2 id="account-title">YouTube account</h2>
-<form id="account"><label>Google OAuth client ID<input id="client" required placeholder="…apps.googleusercontent.com"></label><button>Connect YouTube</button></form>
+<form id="account"><label>Google OAuth client ID<input id="client" required placeholder="…apps.googleusercontent.com"></label><button id="connectAccount">Connect YouTube</button><button id="switchAccount" type="button" hidden>Switch account</button></form>
+<label>Google account email for reconnecting (optional)<input id="loginHint" form="account" type="email" autocomplete="email"></label>
 <label class="analytics-access"><input id="analyticsAccess" type="checkbox"> Connect with YouTube Analytics access</label>
 <p id="channel">No channel connected</p>
 <details><summary>Google Cloud setup</summary><p>Enable YouTube Data API v3, configure the consent screen, add yourself as a test user if needed, and create a Web application OAuth client. Add this site’s origin to Authorized JavaScript origins.</p><p id="origin"></p></details>
@@ -83,8 +84,10 @@
 <section aria-labelledby="queue-title">
 <div class="bar"><h2 id="queue-title">Upload queue</h2><span id="count"></span></div>
 <div class="actions"><button id="start">Start uploads</button><button id="pause" disabled>Pause after current chunk</button><button id="prune">Remove uploaded</button></div>
+<div class="actions queue-order"><label>Upload order<select id="queueOrder"><option value="oldest">Creation date · oldest first</option><option value="newest">Creation date · newest first</option><option value="filename">Filename · A to Z</option></select></label><button id="sortQueue">Sort pending uploads</button><button id="reverseQueue">Reverse pending order</button></div>
+<p class="muted">Sorting uses the video creation timestamp when available, otherwise the file modification date. Release dates stay with their clips.</p>
 <p id="status" role="status" aria-live="polite"></p>
-<div class="table"><table><thead><tr><th>Clip</th><th>Title</th><th>Release</th><th>Status</th><th>Action</th></tr></thead><tbody id="queue"></tbody></table></div>
+<div class="table"><table><thead><tr><th>Clip</th><th>File date</th><th>Title</th><th>Release</th><th>Status</th><th>Action</th></tr></thead><tbody id="queue"></tbody></table></div>
 </section>
 </div>
 <section id="calendar-view" hidden aria-labelledby="calendar-title">

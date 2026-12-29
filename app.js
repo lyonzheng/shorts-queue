@@ -1,5 +1,5 @@
 import { dashboard, releaseAt } from './dashboard.mjs';
-import { CHUNK, clipKey, titleFor, nextOffset, metadataFor } from './queue.mjs';
+import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, reorderPending, fileDate } from './queue.mjs';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
 const fileMap = new Map();
@@ -17,6 +17,8 @@ let tokenExpiry = 0;
 let running = false;
 let paused = false;
 let activeClip;
+let remembered;
+let connecting = false;
 
 const renderDashboard = dashboard(ui, {
   currentClips: () => clips,
@@ -71,14 +73,26 @@ function render() {
   ui.count.textContent = clips.filter(clip => clip.videoId).length + ' / ' + clips.length + ' uploaded';
   ui.start.disabled = running || !channel || !clips.some(clip => !clip.videoId);
   ui.pause.disabled = !running || paused;
-  for (const input of [ui.files, ui.folder, ui.apply, ui.prune, ui.client, ui.account.querySelector('button')]) {
+  for (const input of [ui.files, ui.folder, ui.apply, ui.prune, ui.sortQueue, ui.reverseQueue, ui.queueOrder]) {
     input.disabled = running;
   }
   renderDashboard();
+  const label = remembered ? 'Reconnect ' + remembered.title : 'Connect YouTube';
+  ui.connectAccount.textContent = remembered ? 'Reconnect YouTube' : 'Connect YouTube';
+  ui.dashboardConnect.textContent = label;
+  ui.switchAccount.hidden = !remembered;
+  for (const control of [ui.client, ui.loginHint, ui.analyticsAccess, ui.connectAccount, ui.switchAccount, ui.dashboardConnect]) {
+    control.disabled = running || connecting;
+  }
+  const pending = clips.filter(canReorder);
+  ui.sortQueue.disabled = ui.reverseQueue.disabled = running || pending.length < 2;
   ui.queue.replaceChildren();
   for (const clip of clips) {
     const row = ui.queue.insertRow();
     row.insertCell().textContent = clip.path;
+    const date = clip.date || { at: JSON.parse(clip.key)[2], source: 'Modified' };
+    row.insertCell().textContent = Number.isFinite(date.at)
+      ? new Date(date.at).toLocaleString() + ' (' + date.source + ')' : 'Unavailable';
     const title = document.createElement('input');
     title.value = clip.title;
     title.setAttribute('aria-label', 'Title for ' + clip.path);
@@ -111,7 +125,26 @@ function render() {
       }
     }
     const actions = row.insertCell();
-    if (!clip.videoId && !clip.session) {
+    if (canReorder(clip)) {
+      const position = pending.indexOf(clip);
+      for (const [label, direction] of [['Move up', -1], ['Move down', 1]]) {
+        const button = document.createElement('button');
+        button.textContent = label;
+        button.setAttribute('aria-label', label + ': ' + clip.path);
+        button.disabled = running || !pending[position + direction];
+        button.onclick = attempt(() => exclusive(async () => {
+          const order = clips.filter(canReorder);
+          const index = order.findIndex(item => item.key === clip.key);
+          if (index < 0 || !order[index + direction]) return;
+          const target = order[index + direction];
+          const source = order[index];
+          const a = clips.indexOf(source);
+          const b = clips.indexOf(target);
+          [clips[a], clips[b]] = [clips[b], clips[a]];
+          await save();
+        }));
+        actions.append(button);
+      }
       const remove = document.createElement('button');
       remove.textContent = 'Remove';
       remove.disabled = running;
@@ -159,8 +192,13 @@ async function importFiles(files) {
     for (const file of selected) {
       const key = clipKey(file);
       fileMap.set(key, file);
-      if (known.has(key) || completed[key]) continue;
-      const clip = { key, name: file.name, path: file.webkitRelativePath || file.name, size: file.size };
+      if (completed[key]) continue;
+      if (known.has(key)) {
+        const existing = clips.find(item => item.key === key);
+        if (!existing.date) existing.date = await fileDate(file);
+        continue;
+      }
+      const clip = { key, name: file.name, path: file.webkitRelativePath || file.name, size: file.size, date: await fileDate(file) };
       applySettings(clip, config, clips.length);
       clips.push(clip);
       known.add(key);
@@ -202,12 +240,16 @@ const youtubeScopes = [
   'https://www.googleapis.com/auth/youtube.readonly',
 ];
 
-async function connect() {
+async function connect(switching = false) {
+  if (connecting || running) return;
   const clientId = ui.client.value.trim();
   const analytics = ui.analyticsAccess.checked;
   const scopes = analytics ? [...youtubeScopes, 'https://www.googleapis.com/auth/yt-analytics.readonly'] : youtubeScopes;
   if (!clientId.endsWith('.apps.googleusercontent.com')) throw new Error('Enter a Google Web application OAuth client ID.');
   if (!window.google?.accounts?.oauth2) throw new Error('Google sign-in is still loading or blocked by the browser.');
+  const returning = !switching && remembered && remembered.clientId === clientId;
+  const hint = ui.loginHint.value.trim();
+  connecting = true;
   channel = null;
   accessToken = null;
   ui.channel.textContent = 'Connecting…';
@@ -221,7 +263,10 @@ async function connect() {
         callback: result => result.error ? reject(new Error(result.error_description || result.error)) : resolve(result),
         error_callback: result => reject(new Error(result.message || result.type)),
       });
-      client.requestAccessToken({ prompt: 'select_account' });
+            client.requestAccessToken({
+        prompt: returning ? '' : 'select_account',
+        ...(returning && hint ? { hint } : {}),
+      });
     });
     if (!google.accounts.oauth2.hasGrantedAllScopes(token, ...scopes)) {
       throw new Error('Allow all requested YouTube permissions to connect.');
@@ -233,16 +278,24 @@ async function connect() {
     const data = await response.json();
     if (data.items?.length !== 1) throw new Error('Authorize an account with exactly one accessible YouTube channel.');
     const [item] = data.items;
+    if (returning && item.id !== remembered.id) {
+      throw new Error('Google returned a different channel. Use Switch account and choose ' + remembered.title + '.');
+    }
     channel = { id: item.id, title: item.snippet.title, uploads: item.contentDetails?.relatedPlaylists?.uploads, stats: item.statistics, analytics };
+    if (switching && remembered?.id !== channel.id && hint === remembered?.hint) ui.loginHint.value = '';
+    remembered = { id: channel.id, title: channel.title, clientId, hint: ui.loginHint.value.trim(), analytics };
     localStorage.setItem('shorts-client-id', clientId);
+    localStorage.setItem('shorts-last-channel', JSON.stringify(remembered));
     ui.channel.textContent = 'Connected to ' + channel.title + ' (' + channel.id + ')';
     document.querySelector('[data-view="dashboard-view"]').click();
   } catch (error) {
     accessToken = null;
     channel = null;
-    ui.channel.textContent = 'No channel connected';
+    ui.channel.textContent = error.message;
+    ui.dashboardStatus.textContent = error.message + ' Open Settings to try another account.';
     throw error;
   } finally {
+    connecting = false;
     render();
   }
 }
@@ -373,7 +426,29 @@ async function runQueue() {
 }
 
 ui.origin.textContent = 'Authorized origin: ' + location.origin;
-ui.account.onsubmit = attempt(connect);
+ui.account.onsubmit = attempt(() => connect());
+ui.switchAccount.onclick = attempt(() => connect(true));
+ui.dashboardConnect.onclick = attempt(async () => {
+  if (remembered && ui.client.value === remembered.clientId) return connect();
+  document.querySelector('[data-view="settings-view"]').click();
+});
+ui.sortQueue.onclick = attempt(() => exclusive(async () => {
+  const mode = ui.queueOrder.value;
+  const date = clip => clip.date?.at ?? JSON.parse(clip.key)[2] ?? 0;
+  const byFilename = (a, b) => a.path.localeCompare(b.path, undefined, { numeric: true });
+  clips = reorderPending(clips, (a, b) => {
+    const difference = mode === 'filename' ? 0 : mode === 'newest' ? date(b) - date(a) : date(a) - date(b);
+    return difference || byFilename(a, b);
+  });
+  await save();
+  message('Upload order saved.');
+}));
+ui.reverseQueue.onclick = attempt(() => exclusive(async () => {
+  const order = new Map(clips.map((clip, index) => [clip.key, index]));
+  clips = reorderPending(clips, (a, b) => order.get(b.key) - order.get(a.key));
+  await save();
+  message('Pending upload order reversed.');
+}));
 ui.mode.onchange = () => { ui.schedule.hidden = ui.mode.value !== 'schedule'; };
 for (const picker of [ui.folder, ui.files]) {
   picker.onchange = attempt(async () => {
@@ -406,6 +481,11 @@ ui.pause.onclick = () => {
 
 try {
   ui.client.value = localStorage.getItem('shorts-client-id') || '';
+  try { remembered = JSON.parse(localStorage.getItem('shorts-last-channel')); } catch {}
+  if (remembered) {
+    ui.loginHint.value = remembered.hint || '';
+    ui.analyticsAccess.checked = Boolean(remembered.analytics);
+  }
   await restore();
   render();
 } catch (error) {
