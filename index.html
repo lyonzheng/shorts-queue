@@ -14,9 +14,18 @@
 <section aria-labelledby="account-title">
 <h2 id="account-title">YouTube account</h2>
 <form id="account"><label>Google OAuth client ID<input id="client" required placeholder="…apps.googleusercontent.com"></label><button>Connect YouTube</button></form>
+<label class="analytics-access"><input id="analyticsAccess" type="checkbox"> Connect with YouTube Analytics access</label>
 <p id="channel">No channel connected</p>
 <details><summary>Google Cloud setup</summary><p>Enable YouTube Data API v3, configure the consent screen, add yourself as a test user if needed, and create a Web application OAuth client. Add this site’s origin to Authorized JavaScript origins.</p><p id="origin"></p></details>
 </section>
+<nav class="tabs" aria-label="Dashboard">
+<button data-view="queue-view" aria-pressed="true">Queue</button>
+<button data-view="calendar-view" aria-pressed="false">Calendar</button>
+<button data-view="content-view" aria-pressed="false">Content</button>
+<button data-view="analytics-view" aria-pressed="false">Analytics</button>
+<button data-view="comments-view" aria-pressed="false">Comments</button>
+</nav>
+<div id="queue-view">
 <section aria-labelledby="batch-title">
 <h2 id="batch-title">Batch settings</h2>
 <div class="fields">
@@ -24,7 +33,7 @@
 <label>Choose files<input id="files" type="file" accept="video/*,.mkv" multiple></label>
 <label>Title template<input id="template" value="{filename}"></label>
 <label>Release mode<select id="mode"><option value="private">Private uploads</option><option value="schedule">Scheduled public releases</option></select></label>
-<div id="schedule" hidden><label>First release (local time)<input id="first" type="datetime-local"></label><label>Hours between releases<input id="interval" type="number" min="1" step="1" value="24"></label></div>
+<div id="schedule" hidden><label>First release (Eastern Time)<input id="first" type="datetime-local"></label><label>Hours between releases<input id="interval" type="number" min="1" step="1" value="24"></label></div>
 <label>Audience<select id="audience"><option value="">Select an audience</option><option value="no">Not made for kids</option><option value="yes">Made for kids</option></select></label>
 <label class="wide">Shared description<textarea id="description" rows="3"></textarea></label>
 </div>
@@ -36,6 +45,36 @@
 <div class="actions"><button id="start">Start uploads</button><button id="pause" disabled>Pause after current chunk</button><button id="prune">Remove uploaded</button></div>
 <p id="status" role="status" aria-live="polite"></p>
 <div class="table"><table><thead><tr><th>Clip</th><th>Title</th><th>Release</th><th>Status</th><th>Action</th></tr></thead><tbody id="queue"></tbody></table></div>
+</section>
+</div>
+<section id="calendar-view" hidden aria-labelledby="calendar-title">
+<div class="bar"><h2 id="calendar-title">Release calendar</h2><span>Eastern Time</span></div>
+<div class="actions"><button id="prevMonth">Previous month</button><button id="nextMonth">Next month</button><button id="todayMonth">This month</button></div>
+<h3 id="calendarMonth"></h3>
+<p id="calendarNote" class="muted"></p>
+<div class="table"><div id="calendarGrid" class="calendar"></div></div>
+</section>
+<section id="content-view" hidden aria-labelledby="content-title">
+<h2 id="content-title">Channel content</h2>
+<div class="actions"><button id="loadContent">Refresh from YouTube</button><button id="moreContent" disabled>Load more</button></div>
+<div class="fields"><label>Search loaded videos<input id="contentSearch" type="search"></label><label>Visibility<select id="contentFilter"><option value="">All</option><option>Public</option><option>Private</option><option>Scheduled</option><option>Unlisted</option></select></label></div>
+<p id="contentStatus" role="status"></p>
+<div class="table"><table><thead><tr><th>Title</th><th>Visibility</th><th>Date</th><th>Views</th><th>Likes</th><th>Comments</th></tr></thead><tbody id="contentRows"></tbody></table></div>
+</section>
+<section id="analytics-view" hidden aria-labelledby="analytics-title">
+<h2 id="analytics-title">Channel analytics</h2>
+<p>Select analytics access when connecting YouTube. Enable the YouTube Analytics API in the same Google Cloud project.</p>
+<div class="actions"><label>Period<select id="analyticsDays"><option value="7">Last 7 days</option><option value="28" selected>Last 28 days</option><option value="90">Last 90 days</option></select></label><label>Content<select id="analyticsType"><option value="">All content</option><option value="SHORTS">Shorts</option></select></label><button id="loadAnalytics">Load analytics</button><button id="downloadAnalytics" disabled>Download daily CSV</button></div>
+<p id="analyticsStatus" role="status"></p>
+<div id="analyticsTotals" class="stats"></div>
+<h3>Top videos by views</h3>
+<div class="table"><table><thead><tr><th>Title</th><th>Views</th><th>Watch minutes</th><th>Average view</th><th>Subscribers gained</th></tr></thead><tbody id="analyticsRows"></tbody></table></div>
+</section>
+<section id="comments-view" hidden aria-labelledby="comments-title">
+<h2 id="comments-title">Comments</h2>
+<div class="actions"><label>Filter by video ID or YouTube link<input id="commentVideo" type="search"></label><button id="loadComments">Load comments</button><button id="moreComments" disabled>Load more</button></div>
+<p id="commentStatus" role="status"></p>
+<div id="commentRows"></div>
 </section>
 </main>
 </body>

@@ -23,7 +23,7 @@ Create the public GitHub repository `lyonzheng/shorts-queue`. Push the reviewed 
 - Browse and edit the saved queue offline after the app has cached successfully. Sign-in and uploading require internet. Opening the HTML directly from disk is unsupported.
 - Keep the tab open while transferring files. **Pause after current chunk** stops at a request boundary. After a refresh or browser restart, reconnect and select the original files through the same picker and folder. File names, sizes, and modification timestamps identify the saved entries. The app keeps a local record of completed entries after you clear them from view.
 - If the connection drops or Google access expires, reconnect as needed and start again. The app checks the existing YouTube upload session before sending more bytes. If the session expires after a final chunk might have been accepted, check YouTube Studio for the clip. The app blocks automatic restart for that entry to avoid a duplicate.
-- If a scheduled release passes before transfer finishes, check Studio and review the queue. The browser displays times in its local zone. The release interval is elapsed hours, which can shift the local time after a daylight saving change.
+- If a scheduled release passes before transfer finishes, check Studio and review the queue. Scheduled release slots use Eastern Time.
 - Keep your browser site data intact while uploads are pending. Browser access tokens stay in memory. Resumable session links stay in local browser storage alongside the queue.
 
 ## Troubleshooting
@@ -35,3 +35,13 @@ Create the public GitHub repository `lyonzheng/shorts-queue`. Push the reviewed 
 - **Interrupted upload cannot resume** — confirm the same channel and file, then retry. If the browser cannot read YouTube's session or progress headers, keep the entry and check the error before retrying.
 
 [GitHub Pages source configuration](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) · [Google browser OAuth](https://developers.google.com/identity/oauth2/web/guides/use-token-model) · [YouTube upload limits](https://developers.google.com/youtube/data/reference/rest/v3/videos/insert) · [YouTube quota and audits](https://developers.google.com/youtube/data/guides/quota_and_compliance_audits)
+
+## YouTube dashboard
+
+- **Queue** imports clips and previews release times before transferring them. New release slots use Eastern wall-clock time, including across daylight saving changes. Existing saved releases retain their exact timestamps. A skipped spring-forward slot needs a different time. An ambiguous fall-back slot uses its first occurrence.
+- **Calendar** shows dated local drafts and loaded YouTube videos. A local uploaded entry stays marked unverified until the Content view reads its status from YouTube.
+- **Content** loads the latest uploads and any completed queue items for the connected channel. Search and visibility filters apply to loaded results. Use **Load more** for older items, or open a video in Studio to edit it.
+- **Analytics** requires the [YouTube Analytics API](https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com?project=youtube-project-519219) and the optional `https://www.googleapis.com/auth/yt-analytics.readonly` scope. Select **Connect with YouTube Analytics access** before connecting. The app requests the additional scope only when selected. Reports may lag, and YouTube may omit unsupported report combinations or rows with insufficient data. CSV exports contain daily results.
+- **Comments** reads recent channel comments or the comments on a supplied video ID or link. Use Studio for replies. Google disables reads for videos with comments turned off.
+
+Channel data loads when requested and stays in memory. The calendar can display saved local dates offline. A browser-only app cannot refresh reports or continue transfers after its tab closes. Already accepted YouTube schedules run on YouTube.

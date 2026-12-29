@@ -1,3 +1,4 @@
+import { dashboard, releaseAt } from './dashboard.mjs';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor } from './queue.mjs';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
@@ -15,6 +16,16 @@ let accessToken;
 let tokenExpiry = 0;
 let running = false;
 let paused = false;
+
+const renderDashboard = dashboard(ui, {
+  currentClips: () => clips,
+  currentChannel: () => channel,
+  request: async url => {
+    const response = await googleFetch(url);
+    if (!response.ok) throw await responseError(response);
+    return response.json();
+  },
+});
 
 function message(text) { ui.status.textContent = text; }
 
@@ -61,6 +72,7 @@ function render() {
   for (const input of [ui.files, ui.folder, ui.apply, ui.prune, ui.client, ui.account.querySelector('button')]) {
     input.disabled = running;
   }
+  renderDashboard();
   ui.queue.replaceChildren();
   for (const clip of clips) {
     const row = ui.queue.insertRow();
@@ -111,17 +123,17 @@ function render() {
 }
 
 function settings() {
-  const first = new Date(ui.first.value).getTime();
+  const first = ui.first.value;
   const interval = Number(ui.interval.value);
   const scheduled = ui.mode.value === 'schedule';
-  if (scheduled && (!Number.isFinite(first) || first <= Date.now() || !Number.isSafeInteger(interval) || interval < 1)) {
+  if (scheduled && (!first || !Number.isSafeInteger(interval) || interval < 1)) {
     throw new Error('Choose a future first release and a whole number of hours between releases.');
   }
   return {
     template: ui.template.value,
     description: ui.description.value,
     kids: ui.audience.value ? ui.audience.value === 'yes' : null,
-    release: index => scheduled ? new Date(first + index * interval * 3600000).toISOString() : null,
+    release: index => scheduled ? releaseAt(first, interval, index) : null,
   };
 }
 
@@ -190,6 +202,8 @@ const youtubeScopes = [
 
 async function connect() {
   const clientId = ui.client.value.trim();
+  const analytics = ui.analyticsAccess.checked;
+  const scopes = analytics ? [...youtubeScopes, 'https://www.googleapis.com/auth/yt-analytics.readonly'] : youtubeScopes;
   if (!clientId.endsWith('.apps.googleusercontent.com')) throw new Error('Enter a Google Web application OAuth client ID.');
   if (!window.google?.accounts?.oauth2) throw new Error('Google sign-in is still loading or blocked by the browser.');
   channel = null;
@@ -200,24 +214,24 @@ async function connect() {
     const token = await new Promise((resolve, reject) => {
       const client = google.accounts.oauth2.initTokenClient({
         client_id: clientId,
-        scope: youtubeScopes.join(' '),
+        scope: scopes.join(' '),
         include_granted_scopes: false,
         callback: result => result.error ? reject(new Error(result.error_description || result.error)) : resolve(result),
         error_callback: result => reject(new Error(result.message || result.type)),
       });
       client.requestAccessToken({ prompt: 'select_account' });
     });
-    if (!google.accounts.oauth2.hasGrantedAllScopes(token, ...youtubeScopes)) {
-      throw new Error('Allow YouTube upload and read-only channel access to connect.');
+    if (!google.accounts.oauth2.hasGrantedAllScopes(token, ...scopes)) {
+      throw new Error('Allow all requested YouTube permissions to connect.');
     }
     accessToken = token.access_token;
     tokenExpiry = Date.now() + Number(token.expires_in) * 1000 - 15000;
-    const response = await googleFetch('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true&maxResults=50');
+    const response = await googleFetch('https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails&mine=true&maxResults=50');
     if (!response.ok) throw await responseError(response);
     const data = await response.json();
     if (data.items?.length !== 1) throw new Error('Authorize an account with exactly one accessible YouTube channel.');
     const [item] = data.items;
-    channel = { id: item.id, title: item.snippet.title };
+    channel = { id: item.id, title: item.snippet.title, uploads: item.contentDetails?.relatedPlaylists?.uploads, analytics };
     localStorage.setItem('shorts-client-id', clientId);
     ui.channel.textContent = 'Connected to ' + channel.title + ' (' + channel.id + ')';
   } catch (error) {

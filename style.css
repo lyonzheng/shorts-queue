@@ -26,3 +26,19 @@ th,td{border-bottom:1px solid #383e49;padding:10px;overflow-wrap:anywhere}
 td:nth-child(2){min-width:210px}
 a{color:#a5e4cd}
 progress{display:block;width:100%;accent-color:#a5e4cd}
+
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0 8px}
+.tabs button[aria-pressed=true]{background:#a5e4cd;color:#10231b;font-weight:650}
+.analytics-access{margin-top:12px;display:flex;align-items:center;gap:8px}
+.analytics-access input{width:auto;margin:0}
+.calendar{display:grid;grid-template-columns:repeat(7,minmax(120px,1fr));min-width:840px;gap:4px}
+.calendar>strong,.day{padding:8px}
+.day{min-height:84px;border:1px solid #383e49;border-radius:8px;overflow-wrap:anywhere}
+.day ul{padding-left:18px;margin:3px 0}
+.day li{font-size:.82rem;margin-top:5px}
+.day small{display:block;color:#b6becb}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin:14px 0}
+.stats div,.comment{border:1px solid #383e49;border-radius:8px;padding:12px}
+.stats strong{display:block;font-size:1.35rem}
+.comment{margin-bottom:10px}
+.comment p{white-space:pre-wrap;overflow-wrap:anywhere}
