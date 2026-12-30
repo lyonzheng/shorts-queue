@@ -6,7 +6,7 @@
 <title>Shorts Queue</title>
 <link rel="stylesheet" href="style.css?v=32">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=37" type="module"></script>
+<script src="app.js?v=38" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -109,7 +109,7 @@
 </section>
 <section aria-labelledby="queue-title">
 <div class="bar"><h2 id="queue-title">Upload queue</h2><span id="count"></span></div>
-<div class="actions"><button id="start">Start uploads</button><button id="pause" disabled>Pause after current chunk</button><button id="prune" title="Remove completed queue entries">Remove all uploaded from queue</button></div>
+<div class="actions"><button id="start">Start uploads</button><button id="pause" disabled>Pause after current chunk</button><button id="verifyUploads" type="button">Verify uploaded videos</button><button id="prune" title="Remove completed queue entries">Remove all uploaded from queue</button></div>
 <p class="muted">Start uploads sends only the checked clips.</p>
 <div class="actions queue-order"><label>Upload order<select id="queueOrder"><option value="oldest">Creation date · oldest first</option><option value="newest">Creation date · newest first</option><option value="filename">Filename · A to Z</option></select></label><button id="sortQueue">Sort queue</button><button id="reverseQueue">Reverse pending order</button><button id="alignReleases">Align release dates</button></div>
 <p class="muted">Pending release dates follow the queue order and use the spacing in Batch options where possible.</p>

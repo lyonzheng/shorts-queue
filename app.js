@@ -1,5 +1,5 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, easternClock, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=34';
+import { dashboard, easternClock, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=38';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, assignReleaseSlots, fileDate } from './queue.mjs?v=34';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
@@ -8,6 +8,7 @@ ui.queuePreviewDialog.addEventListener('close', queuePreview.clear);
 const fileMap = new Map();
 const selectedClips = new Set();
 let completed = {};
+const verifiedUploads = new Map();
 let lastScheduledReleases = {};
 let recentUploads = {};
 const uploadWindow = 24 * 60 * 60 * 1000;
@@ -73,6 +74,12 @@ const { render: renderDashboard, afterConnect: showConnectedView } = dashboard(u
   currentClips: () => clips,
   currentChannel: () => channel,
   uploadState: () => ({ running, paused, activeClip }),
+  isUploadVerified,
+  onMissingVideo: id => {
+    if (clips.some(clip => clip.videoId === id) || Object.values(completed).some(record => (record.videoId || record) === id)) {
+      void exclusive(() => verifySavedUploads(id)).catch(() => {});
+    }
+  },
   originalVideoFile: id => {
     const key = clips.find(clip => clip.videoId === id)?.key
       || Object.keys(completed).find(key => (completed[key]?.videoId || completed[key]) === id);
@@ -183,7 +190,9 @@ async function deleteClips(entries) {
   const keys = new Set(entries.map(clip => clip.key));
   const nextCompleted = { ...completed };
   for (const clip of entries) {
-    if (clip.videoId) nextCompleted[clip.key] = { videoId: clip.videoId };
+    if (clip.videoId) {
+      nextCompleted[clip.key] = { videoId: clip.videoId, channelId: clip.channelId, uploadedAt: clip.uploadedAt };
+    }
   }
   await save(clips.filter(clip => !keys.has(clip.key)), nextCompleted);
   for (const key of keys) {
@@ -354,13 +363,14 @@ setInterval(() => {
 function render() {
   updateTokenClock();
   updateUsageReset();
-  ui.count.textContent = clips.filter(clip => clip.videoId).length + ' / ' + clips.length + ' uploaded';
+  ui.count.textContent = clips.filter(isUploadVerified).length + ' / ' + clips.length + ' uploaded';
   ui.pause.disabled = !running || paused;
   ui.chooseFolder.disabled = ui.reopenFolder.disabled = running || loadingFolder;
   for (const input of [ui.files, ui.folder, ui.apply, ui.sortQueue, ui.reverseQueue, ui.queueOrder]) {
     input.disabled = running;
   }
-  ui.prune.disabled = running || !clips.some(clip => clip.videoId);
+  ui.prune.disabled = running || !clips.some(isUploadVerified);
+  ui.verifyUploads.disabled = running || connecting || (!clips.some(clip => clip.videoId) && !Object.keys(completed).length);
   ui.alignReleases.disabled = running || !clips.some(clip => !clip.videoId && clip.release && !clip.session);
   renderDashboard();
   const label = remembered ? 'Reconnect ' + remembered.title : 'Connect YouTube';
@@ -430,7 +440,7 @@ function renderQueue() {
       : clip.videoId && clip.release === undefined ? '—' : 'Private';
     const state = row.insertCell();
     if (clip.videoId) {
-      const link = videoPageLink(clip.videoId, 'Uploaded');
+      const link = videoPageLink(clip.videoId, isUploadVerified(clip) ? 'Uploaded' : 'Upload unverified');
       link.setAttribute('aria-label', 'View video details for ' + clip.title);
       state.append(link);
     } else {
@@ -548,24 +558,29 @@ async function importFiles(files, folder = '', unreadable = []) {
   }
   if (!selected.length) throw new Error('No supported video files were selected.');
   await exclusive(async () => {
+    for (const file of selected) fileMap.set(clipKey(file), file);
+    const recovered = channel ? await verifySavedUploads().catch(() => 0) : 0;
     const known = new Map(clips.map(clip => [clip.key, clip]));
     const config = selected.some(file => !known.has(clipKey(file)) && !completed[clipKey(file)]) ? settings() : null;
     const additions = [];
     const restored = [];
     let queued = 0;
     let uploaded = 0;
+    let unverified = 0;
     for (const file of selected) {
       const key = clipKey(file);
-      fileMap.set(key, file);
       const existing = known.get(key);
       const previousUpload = completed[key];
       if (previousUpload || existing?.videoId) {
-        uploaded++;
+        const id = existing?.videoId || previousUpload?.videoId || previousUpload;
+        if (isUploadVerified({ videoId: id })) uploaded++;
+        else unverified++;
         // Older completion records contain only the video ID. Restore their rows once the original files are available.
         if (!existing && typeof previousUpload === 'string') {
           const clip = {
             key, name: file.name, path: file.webkitRelativePath || file.name, size: file.size,
-            date: await fileDate(file), videoId: previousUpload, title: titleFor('{filename}', file.name, 0),
+            date: await fileDate(file), videoId: previousUpload, channelId: verifiedUploads.get(previousUpload),
+            title: titleFor('{filename}', file.name, 0),
           };
           restored.push(clip);
           known.set(key, clip);
@@ -590,7 +605,9 @@ async function importFiles(files, folder = '', unreadable = []) {
     }
     await save(next);
     const summary = additions.length + ' added · ' + queued + ' already queued · ' + uploaded + ' already uploaded'
-      + (restored.length ? ' · ' + restored.length + ' uploaded entries restored' : '');
+      + (unverified ? ' · ' + unverified + ' upload(s) unverified' : '')
+      + (restored.length ? ' · ' + restored.length + ' upload records restored' : '')
+      + (recovered ? ' · ' + recovered + ' missing upload(s) reset' : '');
     if (folder) showFolderReport(folder, selected.length, skipped, summary);
     message(selected.length + ' video(s) found. ' + summary + '.');
   });
@@ -693,6 +710,66 @@ async function googleFetch(url, options = {}) {
   return response;
 }
 
+function isUploadVerified(clip) {
+  return Boolean(channel && clip.videoId && verifiedUploads.get(clip.videoId) === channel.id);
+}
+
+async function verifySavedUploads(onlyId) {
+  if (!channel) throw new Error('Connect YouTube before verifying uploads.');
+  const connected = channel;
+  const records = new Map(Object.entries(completed).map(([key, record]) =>
+    [key, typeof record === 'string' ? { videoId: record } : record]));
+  for (const clip of clips) {
+    if (clip.videoId) records.set(clip.key, { ...records.get(clip.key), ...clip });
+  }
+  const candidates = [...records].filter(([, record]) =>
+    record.videoId && (!onlyId || record.videoId === onlyId) && (!record.channelId || record.channelId === connected.id));
+  const ids = [...new Set(candidates.map(([, record]) => record.videoId))];
+  const details = new Map();
+  for (let start = 0; start < ids.length; start += 50) {
+    const query = new URLSearchParams({ part: 'snippet,status', id: ids.slice(start, start + 50).join(',') });
+    const response = await googleFetch('https://www.googleapis.com/youtube/v3/videos?' + query);
+    if (!response.ok) throw await responseError(response);
+    const { items } = await response.json();
+    if (!Array.isArray(items) || items.some(item => !item?.id)) throw new Error('YouTube returned an incomplete video list. Try verifying again.');
+    for (const item of items) details.set(item.id, item);
+  }
+  if (channel !== connected) return 0;
+  const missing = new Set();
+  for (const [key, record] of candidates) {
+    const video = details.get(record.videoId);
+    if (video?.snippet?.title && video.snippet.channelId === connected.id && video.status && video.status.uploadStatus !== 'deleted') {
+      verifiedUploads.set(record.videoId, connected.id);
+    } else {
+      verifiedUploads.delete(record.videoId);
+      // Newly accepted videos can take a few minutes to appear in videos.list.
+      if ((!video || video.status?.uploadStatus === 'deleted') && Date.now() - (record.uploadedAt || 0) >= 300000) {
+        missing.add(key);
+      }
+    }
+  }
+  if (!missing.size) return 0;
+  const nextCompleted = { ...completed };
+  const nextClips = clips.map(clip => missing.has(clip.key) ? {
+    ...clip, videoId: undefined, session: null, finalSent: false, offset: 0, uploadedAt: undefined,
+    kids: clip.kids ?? null, note: 'YouTube video unavailable. Review batch settings before uploading again.',
+  } : clip);
+  const existingKeys = new Set(nextClips.map(clip => clip.key));
+  for (const key of missing) {
+    delete nextCompleted[key];
+    const file = fileMap.get(key);
+    if (!file || existingKeys.has(key)) continue;
+    const clip = {
+      key, name: file.name, path: file.webkitRelativePath || file.name, size: file.size, date: await fileDate(file),
+      title: titleFor('{filename}', file.name, 0), kids: null, note: 'YouTube video unavailable. Apply batch settings to upload again.',
+    };
+    const position = nextClips.findIndex(item => compareOldest(clip, item) < 0);
+    nextClips.splice(position < 0 ? nextClips.length : position, 0, clip);
+  }
+  await save(nextClips, nextCompleted);
+  return missing.size;
+}
+
 async function checkConnectionOnReturn() {
   if (connecting || running || checkingConnection || document.hidden) return;
   if (!accessToken || !channel) return restoreConnection();
@@ -793,6 +870,7 @@ async function restoreConnection() {
   } finally {
     connecting = false;
     render();
+    if (channel && !loadingFolder) void exclusive(() => verifySavedUploads()).catch(() => {});
   }
 }
 
@@ -875,6 +953,7 @@ async function connect(switching = false, editing = false) {
   } finally {
     connecting = false;
     render();
+    if (channel && !loadingFolder) void exclusive(() => verifySavedUploads()).catch(() => {});
   }
 }
 
@@ -924,8 +1003,8 @@ async function uploadResponse(response, clip) {
   } else if (response.ok) {
     const uploaded = await response.json();
     if (!uploaded.id) throw new Error('YouTube did not return a video ID. Check Studio before retrying.');
-    Object.assign(clip, { videoId: uploaded.id, offset: clip.size, session: null, finalSent: false, note: '' });
     const now = Date.now();
+    Object.assign(clip, { videoId: uploaded.id, uploadedAt: now, offset: clip.size, session: null, finalSent: false, note: '' });
     const channelId = clip.channelId;
     await save(clips, completed, { ...recentUploads, [channelId]: [...recentChannelUploads(channelId, now), now] });
     return;
@@ -992,6 +1071,7 @@ async function runQueue() {
   checkToken();
   await exclusive(async () => {
     checkToken();
+    if (clips.some(clip => selection.has(clip.key) && clip.videoId)) await verifySavedUploads().catch(() => {});
     const pending = clips.filter(clip => selection.has(clip.key) && !clip.videoId);
     if (!pending.length) {
       message('No selected clips are pending. Check clips that still need to upload.');
@@ -1028,13 +1108,19 @@ async function runQueue() {
           throw error;
         }
       }
-      if (paused) message('Queue paused. Start uploads to resume.');
-      else if (blocked.length) message('Uploaded ' + ready.length + ' clip(s).' + remaining + ' ' + blocked[0]);
-      else message('Uploaded ' + ready.length + ' selected clip(s).');
     } finally {
+      if (channel) await verifySavedUploads().catch(() => {});
       activeClip = null;
       running = false;
       render();
+    }
+    if (paused) {
+      message('Queue paused. Start uploads to resume.');
+    } else {
+      const confirmed = ready.filter(isUploadVerified).length;
+      const unverified = ready.length - confirmed;
+      const verification = unverified ? ' ' + unverified + ' still awaiting YouTube verification.' : '';
+      message('Verified ' + confirmed + ' uploaded clip(s).' + verification + remaining + (blocked.length ? ' ' + blocked[0] : ''));
     }
   });
 }
@@ -1162,8 +1248,14 @@ ui.apply.onclick = attempt(() => exclusive(async () => {
   await save(alignQueueReleases(updated));
   message('Settings applied to ' + count + ' unstarted clip(s).');
 }));
+ui.verifyUploads.onclick = attempt(() => exclusive(async () => {
+  message('Verifying saved uploads with YouTube…');
+  const recovered = await verifySavedUploads();
+  message(recovered ? recovered + ' missing upload(s) reset. Re-select original files or apply batch settings as needed.'
+    : 'Upload verification finished.');
+}));
 ui.prune.onclick = attempt(() => exclusive(async () => {
-  const uploaded = clips.filter(clip => clip.videoId);
+  const uploaded = clips.filter(isUploadVerified);
   if (!uploaded.length) return;
   await deleteClips(uploaded);
   message('Removed ' + uploaded.length + ' uploaded clip(s) from the queue.');

@@ -175,7 +175,7 @@ function videoId(input) {
   throw new Error('Enter a YouTube video ID, watch link, or Shorts link.');
 }
 
-export function dashboard(ui, { request, currentClips, currentChannel, uploadState, authorizeVideoEditing, originalVideoFile }) {
+export function dashboard(ui, { request, currentClips, currentChannel, uploadState, authorizeVideoEditing, originalVideoFile, isUploadVerified, onMissingVideo }) {
   let month = dateKey(Date.now()).slice(0, 7);
   let selectedDay = dateKey(Date.now());
   let activeView;
@@ -269,7 +269,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     }
     for (const clip of currentClips()) {
       if (!clip.release || (clip.videoId && videos.has(clip.videoId))) continue;
-      add(clip.release, clip.title, clip.videoId ? 'Uploaded · schedule unverified' : 'Local draft', clip.videoId);
+      add(clip.release, clip.title, clip.videoId ? 'Upload unverified' : 'Local draft', clip.videoId);
     }
     ui.calendarNote.textContent = videos.size
       ? 'Showing local drafts and loaded YouTube videos.'
@@ -344,7 +344,8 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     if (!ids.length) return [];
     const part = 'snippet,status,statistics' + (includeDuration ? ',contentDetails' : '');
     const data = await api('videos', { part, id: ids.join(',') });
-    return data.items || [];
+    if (!Array.isArray(data.items)) throw new Error('YouTube returned an incomplete video list.');
+    return data.items;
   }
 
   async function renderVideo(updatedVideo) {
@@ -380,6 +381,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       if (!isCurrent()) return;
       if (!video) {
         ui.videoStatus.textContent = 'YouTube couldn’t find this video for the connected account.';
+        onMissingVideo(id);
         return;
       }
       const { snippet, status, statistics } = video;
@@ -943,9 +945,9 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     const clips = currentClips();
     const { running, paused, activeClip } = uploadState();
     ui.mobileTransfer.hidden = !running;
-    ui.mobileTransferText.textContent = (paused ? 'Pausing' : 'Uploading') + ' · ' + clips.filter(clip => clip.videoId).length + '/' + clips.length;
+    ui.mobileTransferText.textContent = (paused ? 'Pausing' : 'Uploading') + ' · ' + clips.filter(isUploadVerified).length + '/' + clips.length;
     ui.mobileTransferProgress.max = Math.max(1, clips.length);
-    ui.mobileTransferProgress.value = clips.filter(clip => clip.videoId).length;
+    ui.mobileTransferProgress.value = clips.filter(isUploadVerified).length;
     ui.dashboardPause.hidden = !running;
     ui.dashboardPause.disabled = paused;
     ui.dashboardResume.hidden = running || !paused || !currentChannel() || !clips.some(clip => !clip.videoId);
@@ -953,7 +955,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       introduction(ui.dashboardQueue, 'Your upload queue is empty.');
       return;
     }
-    const complete = clips.filter(clip => clip.videoId).length;
+    const complete = clips.filter(isUploadVerified).length;
     const pending = clips.filter(clip => !clip.videoId);
     const current = activeClip || pending.find(clip => clip.session) || pending[0];
     const progress = element('progress');
