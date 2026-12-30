@@ -24,6 +24,7 @@ let paused = false;
 let activeClip;
 let remembered;
 let connecting = false;
+let chooseAccountOnReconnect = false;
 let writingQueue = false;
 let needsQueueRefresh = false;
 let refreshTimer;
@@ -518,17 +519,16 @@ async function restoreConnection() {
 async function connect(switching = false) {
   if (connecting || running) return;
   const clientId = ui.client.value.trim();
-  const analytics = ui.analyticsAccess.checked;
-  const syncEnabled = ui.deviceSync.checked;
+  const analyticsScope = 'https://www.googleapis.com/auth/yt-analytics.readonly';
   const scopes = [...youtubeScopes];
-  if (analytics) scopes.push('https://www.googleapis.com/auth/yt-analytics.readonly');
-  if (syncEnabled) scopes.push(DRIVE_SCOPE);
+  if (ui.analyticsAccess.checked) scopes.push(analyticsScope);
+  if (ui.deviceSync.checked) scopes.push(DRIVE_SCOPE);
   if (!clientId.endsWith('.apps.googleusercontent.com')) throw new Error('Enter a Google Web application OAuth client ID.');
   if (!window.google?.accounts?.oauth2) throw new Error('Google sign-in is still loading or blocked by the browser.');
-  const returning = !switching && remembered && remembered.clientId === clientId;
+  const previous = !switching && remembered?.clientId === clientId ? remembered : null;
   const hint = ui.loginHint.value.trim();
+  const useHint = previous && hint && !chooseAccountOnReconnect;
   connecting = true;
-  forgetSession();
   clearTimeout(expiryTimer);
   channel = null;
   accessToken = null;
@@ -544,23 +544,28 @@ async function connect(switching = false) {
         error_callback: result => reject(new Error(result.message || result.type)),
       });
       client.requestAccessToken({
-        prompt: returning ? '' : 'select_account',
-        ...(returning && hint ? { hint } : {}),
+        prompt: useHint ? '' : 'select_account',
+        ...(useHint ? { login_hint: hint } : {}),
       });
     });
-    if (!google.accounts.oauth2.hasGrantedAllScopes(token, ...scopes)) {
-      throw new Error('Allow all requested YouTube permissions to connect.');
+    if (!google.accounts.oauth2.hasGrantedAllScopes(token, ...youtubeScopes)) {
+      throw new Error('Allow YouTube channel access and video uploads to connect.');
     }
+    const analytics = scopes.includes(analyticsScope) && google.accounts.oauth2.hasGrantedAllScopes(token, analyticsScope);
+    const syncEnabled = scopes.includes(DRIVE_SCOPE) && google.accounts.oauth2.hasGrantedAllScopes(token, DRIVE_SCOPE);
     accessToken = token.access_token;
     const ttl = Number(token.expires_in) * 1000;
     if (!Number.isFinite(ttl) || ttl <= 0) throw new Error('Google did not return a valid access-token lifetime.');
     tokenExpiry = Date.now() + ttl;
     const item = await fetchChannel();
-    if (returning && item.id !== remembered.id) {
-      throw new Error('Google returned a different channel. Use Switch account and choose ' + remembered.title + '.');
+    if (previous && item.id !== previous.id) {
+      throw new Error('Google returned a different channel. Reconnect again and choose ' + previous.title + '.');
     }
     activateChannel(item, analytics, syncEnabled);
-    if (switching && remembered?.id !== channel.id && hint === remembered?.hint) ui.loginHint.value = '';
+    if ((switching && remembered?.id !== channel.id && hint === remembered?.hint) || (previous && chooseAccountOnReconnect)) {
+      ui.loginHint.value = '';
+    }
+    chooseAccountOnReconnect = false;
     remembered = { id: channel.id, title: channel.title, clientId, hint: ui.loginHint.value.trim(), analytics, driveSync: syncEnabled };
     localStorage.setItem('shorts-client-id', clientId);
     localStorage.setItem('shorts-last-channel', JSON.stringify(remembered));
@@ -571,10 +576,11 @@ async function connect(switching = false) {
     try { await storage('readwrite', store => store.put(session, sessionKey)); } catch {}
     showConnectedView();
   } catch (error) {
+    if (useHint) chooseAccountOnReconnect = true;
     accessToken = null;
     channel = null;
     ui.channel.textContent = error.message;
-    ui.dashboardStatus.textContent = error.message + ' Open Settings to try another account.';
+    ui.dashboardStatus.textContent = error.message;
     throw error;
   } finally {
     connecting = false;
@@ -589,13 +595,14 @@ function validate(clip, sending = false) {
     throw new Error('Use a title between 1 and 100 characters without angle brackets for ' + clip.path + '.');
   }
   if (new TextEncoder().encode(clip.description).length > 5000) throw new Error('Description exceeds 5,000 bytes.');
-  if (clip.kids === null) throw new Error('Select an audience and apply settings before uploading.');
+  if (typeof clip.kids !== 'boolean') throw new Error('Select an audience and apply settings before uploading.');
   if ((sending || !clip.session) && clip.release && Date.parse(clip.release) <= Date.now()) {
     throw new Error(clip.session ? 'The scheduled time passed during upload. Check YouTube Studio before proceeding with this clip.' : 'Choose a future release for ' + clip.path + '.');
   }
 }
 
 async function startSession(clip, file) {
+  const channelId = channel.id;
   const response = await googleFetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
     method: 'POST',
     headers: {
@@ -612,7 +619,7 @@ async function startSession(clip, file) {
   if (session.protocol !== 'https:' || !['www.googleapis.com', 'youtube.googleapis.com'].includes(session.hostname)) {
     throw new Error('YouTube returned an unexpected upload host.');
   }
-  Object.assign(clip, { session: session.href, channelId: channel.id, offset: 0 });
+  Object.assign(clip, { session: session.href, channelId, offset: 0 });
   await save();
 }
 
@@ -645,19 +652,21 @@ async function upload(clip) {
       if (clip.finalSent) throw new Error('Upload outcome is uncertain. Check YouTube Studio before taking any further action on this clip.');
       Object.assign(clip, { session: null, offset: 0 });
       await save();
+      checkToken();
       validate(clip);
     } else {
       await uploadResponse(response, clip);
     }
   }
   if (paused || clip.videoId) return;
+  checkToken();
   if (!clip.session) await startSession(clip, file);
 
   while (!paused && !clip.videoId) {
+    checkToken();
     validate(clip, true);
     const start = clip.offset;
     const end = Math.min(start + CHUNK, file.size);
-    checkToken();
     if (end === file.size) {
       clip.finalSent = true;
       await save();
@@ -677,19 +686,32 @@ async function runQueue() {
   if (running || !channel) return;
   checkToken();
   await exclusive(async () => {
+    checkToken();
     const pending = clips.filter(clip => !clip.videoId);
     if (!pending.length) return;
-    pending.forEach(clip => validate(clip));
-    if (!confirm('Upload ' + pending.length + ' clip(s) to ' + channel.title + '? Review the release column before confirming.')) return;
+    const ready = [];
+    const blocked = [];
+    for (const clip of pending) {
+      try {
+        validate(clip);
+        ready.push(clip);
+      } catch (error) {
+        blocked.push(error.message);
+      }
+    }
+    if (!ready.length) throw new Error(blocked[0]);
+    const remaining = blocked.length ? ' ' + blocked.length + ' blocked clip(s) will stay in the queue.' : '';
+    if (!confirm('Upload ' + ready.length + ' clip(s) to ' + channel.title + '? Review the release column before confirming.' + remaining)) return;
     running = true;
     paused = false;
     render();
     try {
-      for (const clip of pending) {
+      for (const clip of ready) {
         if (paused) break;
+        checkToken();
         activeClip = clip;
-      renderDashboard();
-      message('Uploading ' + clip.path + ' to ' + channel.title + '…');
+        renderDashboard();
+        message('Uploading ' + clip.path + ' to ' + channel.title + '…');
         clip.note = '';
         try { await upload(clip); }
         catch (error) {
@@ -698,7 +720,9 @@ async function runQueue() {
           throw error;
         }
       }
-      message(paused ? 'Queue paused. Start uploads to resume.' : 'All queued clips have been uploaded.');
+      if (paused) message('Queue paused. Start uploads to resume.');
+      else if (blocked.length) message('Uploaded ' + ready.length + ' clip(s).' + remaining + ' ' + blocked[0]);
+      else message('All queued clips have been uploaded.');
     } finally {
       activeClip = null;
       running = false;

@@ -22,6 +22,7 @@ See [GOOGLE-SETUP.txt](GOOGLE-SETUP.txt) for the public Client ID and project-sp
 ## Queue and recovery
 
 - Import a folder or select multiple files. Clips sort by filename in numeric order. Use **Apply to queue** to bulk edit unstarted clips, then review titles, audience, and release times.
+- **Start uploads** shows how many clips are ready and how many need attention. You can upload the ready clips while leaving the others in the queue.
 - Browse and edit the saved queue offline after the app has cached successfully. Sign-in and uploading require internet. Opening the HTML directly from disk is unsupported.
 - Keep the tab open while transferring files. **Pause after current chunk** stops at a request boundary. After a refresh or browser restart, reconnect and select the original files through the same picker and folder. File names, sizes, and modification timestamps identify the saved entries. The app keeps a local record of completed entries after you clear them from view.
 - If the connection drops or Google access expires, reconnect as needed and start again. The app checks the existing YouTube upload session before sending more bytes. If the session expires after a final chunk might have been accepted, check YouTube Studio for the clip. The app blocks automatic restart for that entry to avoid a duplicate.
@@ -57,7 +58,7 @@ Use **Move up**, **Move down**, **Sort pending uploads**, or **Reverse pending o
 
 Use the queue checkboxes to move selected unstarted clips up or down together. **Delete selected** removes the checked entries, and **Delete all** clears the entire queue after confirmation. Deleting queue entries leaves your source files and uploaded YouTube videos in place. It discards saved progress for any started entries you delete.
 
-After a successful connection, the dashboard remembers the selected channel and offers a one-click reconnect. You can enter a Google account email in Settings as an optional account hint. Use **Switch account** to show the account picker again. Shorts Queue verifies the returned channel ID before reconnecting and stores the current access token in this browser profile for reuse until it expires. Reloading reuses an unexpired token and verifies the channel. Google requires a user action to obtain a fresh token after expiry and may show a consent prompt.
+After a successful connection, the dashboard remembers the selected channel. **Reconnect** shows the Google account picker unless you provide an optional Google account email in Settings. If that hint fails, select **Reconnect** again to open the picker. Use **Switch account** to connect to a different YouTube channel. Shorts Queue verifies the returned channel ID before reconnecting and stores the current access token in this browser profile for reuse until it expires. Reloading reuses an unexpired token and verifies the channel. Google requires a user action to obtain a fresh token after expiry and may show a consent prompt.
 
 ## Tab and device sync
 
