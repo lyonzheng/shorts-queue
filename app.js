@@ -452,8 +452,17 @@ document.addEventListener('visibilitychange', checkConnectionOnReturn);
 async function responseError(response) {
   const body = await response.json().catch(() => ({}));
   const reason = body.error?.errors?.[0]?.reason;
-  if (reason === 'uploadLimitExceeded' || reason === 'quotaExceeded' || reason === 'dailyLimitExceeded') {
-    return new Error('YouTube’s upload limit was reached. Keep the queue and try again after the limit resets.');
+  if (reason === 'uploadLimitExceeded') {
+    return new Error('Your YouTube channel reached its upload limit. Keep the queue and try again in 24 hours.');
+  }
+  if (reason === 'dailyLimitExceeded') {
+    return new Error('The Google Cloud project reached its daily YouTube API quota. Keep the queue and retry after midnight Pacific Time.');
+  }
+  if (reason === 'quotaExceeded') {
+    return new Error('The Google Cloud project reached a YouTube API quota. Check YouTube Data API quotas in Google Cloud. Daily quotas reset at midnight Pacific Time.');
+  }
+  if (reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded') {
+    return new Error('YouTube limited the request rate. Wait a short while, then start uploads again.');
   }
   if (response.status === 401) return new Error('Google rejected this request. Reconnect if the error persists.');
   return new Error(body.error?.message || 'YouTube returned HTTP ' + response.status + '. Start again to retry.');
