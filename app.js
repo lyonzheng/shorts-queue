@@ -589,10 +589,13 @@ ui.pause.onclick = () => {
 
 try {
   ui.client.value = localStorage.getItem('shorts-client-id') || '';
+  ui.analyticsAccess.checked = localStorage.getItem('shorts-analytics-access') !== 'off';
+  ui.analyticsAccess.onchange = () => {
+    localStorage.setItem('shorts-analytics-access', ui.analyticsAccess.checked ? 'on' : 'off');
+  };
   try { remembered = JSON.parse(localStorage.getItem('shorts-last-channel')); } catch {}
   if (remembered) {
     ui.loginHint.value = remembered.hint || '';
-    ui.analyticsAccess.checked = Boolean(remembered.analytics);
     ui.deviceSync.checked = Boolean(remembered.driveSync);
   }
   applyStoredQueue(await load());

@@ -1,4 +1,4 @@
-const cacheName = 'shorts-queue-shell-v6';
+const cacheName = 'shorts-queue-shell-v7';
 const assets = ['index.html', 'style.css', 'app.js', 'queue.mjs', 'dashboard.mjs', 'sync.mjs']
   .map(path => new URL(path, self.registration.scope).href);
 
