@@ -306,7 +306,6 @@ function render() {
   updateTokenClock();
   updateUsageReset();
   ui.count.textContent = clips.filter(clip => clip.videoId).length + ' / ' + clips.length + ' uploaded';
-  ui.start.disabled = running || loadingFolder || !channel || !clips.some(clip => !clip.videoId);
   ui.pause.disabled = !running || paused;
   ui.chooseFolder.disabled = ui.reopenFolder.disabled = running || loadingFolder;
   for (const input of [ui.files, ui.folder, ui.apply, ui.prune, ui.sortQueue, ui.reverseQueue, ui.queueOrder]) {
@@ -823,12 +822,21 @@ async function upload(clip) {
 }
 
 async function runQueue() {
-  if (running || !channel) return;
+  if (running) {
+    message(paused ? 'The queue is pausing after the current request.' : 'Uploads are already running.');
+    return;
+  }
+  if (loadingFolder) throw new Error('Wait for the batch folder to finish loading, then start uploads.');
+  if (connecting) throw new Error('Wait for YouTube to finish connecting, then start uploads.');
+  if (!channel) throw new Error('Connect YouTube in Settings, then start uploads.');
   checkToken();
   await exclusive(async () => {
     checkToken();
     const pending = clips.filter(clip => !clip.videoId);
-    if (!pending.length) return;
+    if (!pending.length) {
+      message('No pending clips. Choose a folder or select videos to upload.');
+      return;
+    }
     const ready = [];
     const blocked = [];
     for (const clip of pending) {
@@ -1024,7 +1032,6 @@ try {
   render();
 } catch (error) {
   message('Could not open browser storage: ' + error.message);
-  ui.start.disabled = true;
 }
 
 
