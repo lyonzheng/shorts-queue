@@ -9,6 +9,18 @@ function easternClock(value) {
   return eastern.format(new Date(value)).replace(' ', 'T');
 }
 
+export function nextDailyRelease(last, now = Date.now()) {
+  const day = 86400000;
+  const lastWallTime = Date.parse(easternClock(last) + 'Z');
+  const nowWallTime = Date.parse(easternClock(now) + 'Z');
+  let wallTime = lastWallTime + Math.max(1, Math.floor((nowWallTime - lastWallTime) / day)) * day;
+  for (;;) {
+    const slot = new Date(wallTime).toISOString().slice(0, 16);
+    if (easternTimestamp(slot) > now) return slot;
+    wallTime += day;
+  }
+}
+
 export function easternTimestamp(value) {
   const wallTime = Date.parse(value + 'Z');
   if (!Number.isFinite(wallTime)) return NaN;

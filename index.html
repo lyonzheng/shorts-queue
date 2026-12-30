@@ -6,7 +6,7 @@
 <title>Shorts Queue</title>
 <link rel="stylesheet" href="style.css?v=19">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=23" type="module"></script>
+<script src="app.js?v=24" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -82,7 +82,7 @@
 <div class="fields">
 <label>Title template<input id="template" value="{filename}"></label>
 <label>Release mode<select id="mode"><option value="private">Private uploads</option><option value="schedule">Scheduled public releases</option></select></label>
-<div id="schedule" hidden><label>First release (Eastern Time)<input id="first" type="datetime-local"></label><label>Hours between releases<input id="interval" type="number" min="1" step="1" value="24"></label></div>
+<div id="schedule" hidden><label class="analytics-access"><input id="continueDaily" type="checkbox" checked> Continue one day after the last scheduled release</label><label>First release (Eastern Time)<input id="first" type="datetime-local" aria-describedby="firstReleaseHelp"></label><p id="firstReleaseHelp" class="muted">Enter a first release for a new schedule, or turn off continuation to start on a specific date.</p><label>Hours between releases<input id="interval" type="number" min="1" step="1" value="24"></label></div>
 <label>Audience<select id="audience"><option value="">Select an audience</option><option value="no">Not made for kids</option><option value="yes">Made for kids</option></select></label>
 <label class="wide">Shared description<textarea id="description" rows="3"></textarea></label>
 </div>

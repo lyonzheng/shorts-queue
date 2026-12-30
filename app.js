@@ -1,11 +1,12 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, releaseAt, videoPageLink } from './dashboard.mjs?v=18';
+import { dashboard, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=24';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, fileDate } from './queue.mjs?v=19';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
 const fileMap = new Map();
 const selectedClips = new Set();
 let completed = {};
+let lastScheduledReleases = {};
 const database = indexedDB.open('shorts-queue', 1);
 database.onupgradeneeded = () => database.result.createObjectStore('workspace');
 const db = new Promise((resolve, reject) => {
@@ -78,9 +79,17 @@ async function storage(mode, operation) {
 
 const load = () => storage('readonly', store => store.get('queue'));
 async function save(nextClips = clips, nextCompleted = completed) {
-  await storage('readwrite', store => store.put({ clips: nextClips, completed: nextCompleted }, 'queue'));
+  const releases = { ...lastScheduledReleases };
+  for (const clip of clips) {
+    const release = Date.parse(clip.release);
+    if (clip.videoId && clip.channelId && release > (releases[clip.channelId] || 0)) {
+      releases[clip.channelId] = release;
+    }
+  }
+  await storage('readwrite', store => store.put({ clips: nextClips, completed: nextCompleted, lastScheduledReleases: releases }, 'queue'));
   clips = nextClips;
   completed = nextCompleted;
+  lastScheduledReleases = releases;
   if (queueEvents) queueEvents.postMessage('changed');
   else localStorage.setItem(queueEventKey, crypto.randomUUID());
   deviceSync.schedule();
@@ -189,6 +198,7 @@ setInterval(() => {
 function applyStoredQueue(saved) {
   clips = Array.isArray(saved) ? saved : saved?.clips || [];
   completed = saved?.completed || {};
+  lastScheduledReleases = saved?.lastScheduledReleases || {};
 }
 
 async function exclusive(action) {
@@ -340,10 +350,20 @@ function render() {
   }
 }
 
-function settings() {
-  const first = ui.first.value;
+function settings(previousClips = clips) {
+  let first = ui.first.value;
   const interval = Number(ui.interval.value);
   const scheduled = ui.mode.value === 'schedule';
+  if (scheduled && ui.continueDaily.checked) {
+    const channelId = channel?.id || remembered?.id;
+    let latest = lastScheduledReleases[channelId] || 0;
+    for (const clip of previousClips) {
+      if (!clip.channelId || clip.channelId === channelId) {
+        latest = Math.max(latest, Date.parse(clip.release) || 0);
+      }
+    }
+    if (latest) first = nextDailyRelease(latest);
+  }
   if (scheduled && (!first || !Number.isSafeInteger(interval) || interval < 1)) {
     throw new Error('Choose a future first release and a whole number of hours between releases.');
   }
@@ -355,12 +375,12 @@ function settings() {
   };
 }
 
-function applySettings(clip, config, index) {
+function applySettings(clip, config, index, releaseIndex = index) {
   Object.assign(clip, {
     title: titleFor(config.template, clip.name, index),
     description: config.description,
     kids: config.kids,
-    release: config.release(index),
+    release: config.release(releaseIndex),
   });
 }
 
@@ -372,6 +392,7 @@ async function importFiles(files) {
   await exclusive(async () => {
     const known = new Set(clips.map(clip => clip.key));
     const config = selected.some(file => !known.has(clipKey(file)) && !completed[clipKey(file)]) ? settings() : null;
+    const additions = [];
     for (const file of selected) {
       const key = clipKey(file);
       fileMap.set(key, file);
@@ -382,11 +403,12 @@ async function importFiles(files) {
         continue;
       }
       const clip = { key, name: file.name, path: file.webkitRelativePath || file.name, size: file.size, date: await fileDate(file) };
-      applySettings(clip, config, clips.length);
-      clips.push(clip);
+      const index = clips.length + additions.length;
+      applySettings(clip, config, index, ui.continueDaily.checked ? additions.length : index);
+      additions.push(clip);
       known.add(key);
     }
-    await save();
+    await save([...clips, ...additions]);
     message('Selected ' + selected.length + ' video file(s). Previously uploaded files cleared from the queue stay excluded.');
   });
   return selected.length;
@@ -812,6 +834,7 @@ ui.mode.onchange = () => { ui.schedule.hidden = ui.mode.value !== 'schedule'; };
 ui.saveBatch.onclick = () => {
   try {
     const saved = Object.fromEntries(batchFields.map(field => [field.id, field.value]));
+    saved.continueDaily = ui.continueDaily.checked;
     localStorage.setItem(batchSettingsKey, JSON.stringify(saved));
     ui.batchStatus.textContent = 'Batch settings saved in this browser.';
   } catch {
@@ -832,11 +855,16 @@ for (const picker of [ui.folder, ui.files]) {
   });
 }
 ui.apply.onclick = attempt(() => exclusive(async () => {
-  const config = settings();
-  const editable = clips.filter(clip => !clip.session && !clip.videoId);
-  editable.forEach((clip, index) => applySettings(clip, config, index));
-  await save();
-  message('Settings applied to ' + editable.length + ' unstarted clip(s).');
+  const config = settings(clips.filter(clip => !canReorder(clip)));
+  let count = 0;
+  const updated = clips.map(clip => {
+    if (!canReorder(clip)) return clip;
+    const copy = { ...clip };
+    applySettings(copy, config, count++);
+    return copy;
+  });
+  await save(updated);
+  message('Settings applied to ' + count + ' unstarted clip(s).');
 }));
 ui.prune.onclick = attempt(() => exclusive(() => deleteClips(clips.filter(clip => clip.videoId))));
 ui.start.onclick = attempt(runQueue);
@@ -849,6 +877,7 @@ ui.pause.onclick = () => {
 
 try {
   const saved = JSON.parse(localStorage.getItem(batchSettingsKey));
+  if (typeof saved?.continueDaily === 'boolean') ui.continueDaily.checked = saved.continueDaily;
   for (const field of batchFields) {
     const value = saved?.[field.id];
     if (typeof value !== 'string') continue;
