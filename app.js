@@ -74,7 +74,8 @@ const { render: renderDashboard, afterConnect: showConnectedView } = dashboard(u
   currentChannel: () => channel,
   uploadState: () => ({ running, paused, activeClip }),
   originalVideoFile: id => {
-    const key = clips.find(clip => clip.videoId === id)?.key || Object.keys(completed).find(key => completed[key] === id);
+    const key = clips.find(clip => clip.videoId === id)?.key
+      || Object.keys(completed).find(key => (completed[key]?.videoId || completed[key]) === id);
     return fileMap.get(key);
   },
   authorizeVideoEditing: async () => {
@@ -90,6 +91,10 @@ const { render: renderDashboard, afterConnect: showConnectedView } = dashboard(u
 });
 
 function message(text) { ui.status.textContent = text; }
+
+const clipDate = clip => clip.date?.at ?? JSON.parse(clip.key)[2] ?? 0;
+const compareClipPaths = (a, b) => a.path.localeCompare(b.path, undefined, { numeric: true });
+const compareOldest = (a, b) => clipDate(a) - clipDate(b) || compareClipPaths(a, b);
 
 async function storage(mode, operation) {
   const transaction = (await db).transaction('workspace', mode);
@@ -178,7 +183,7 @@ async function deleteClips(entries) {
   const keys = new Set(entries.map(clip => clip.key));
   const nextCompleted = { ...completed };
   for (const clip of entries) {
-    if (clip.videoId) nextCompleted[clip.key] = clip.videoId;
+    if (clip.videoId) nextCompleted[clip.key] = { videoId: clip.videoId };
   }
   await save(clips.filter(clip => !keys.has(clip.key)), nextCompleted);
   for (const key of keys) {
@@ -377,7 +382,8 @@ function render() {
 
 function renderQueue() {
   const pending = clips.filter(canReorder);
-  ui.sortQueue.disabled = ui.reverseQueue.disabled = running || pending.length < 2;
+  ui.sortQueue.disabled = running || clips.length < 2;
+  ui.reverseQueue.disabled = running || pending.length < 2;
   const queueKeys = new Set(clips.map(clip => clip.key));
   for (const key of selectedClips) {
     if (!queueKeys.has(key)) selectedClips.delete(key);
@@ -420,7 +426,8 @@ function renderQueue() {
       }
     }));
     row.insertCell().append(title);
-    row.insertCell().textContent = clip.release ? new Date(clip.release).toLocaleString() : 'Private';
+    row.insertCell().textContent = clip.release ? new Date(clip.release).toLocaleString()
+      : clip.videoId && clip.release === undefined ? '—' : 'Private';
     const state = row.insertCell();
     if (clip.videoId) {
       const link = videoPageLink(clip.videoId, 'Uploaded');
@@ -544,14 +551,25 @@ async function importFiles(files, folder = '', unreadable = []) {
     const known = new Map(clips.map(clip => [clip.key, clip]));
     const config = selected.some(file => !known.has(clipKey(file)) && !completed[clipKey(file)]) ? settings() : null;
     const additions = [];
+    const restored = [];
     let queued = 0;
     let uploaded = 0;
     for (const file of selected) {
       const key = clipKey(file);
       fileMap.set(key, file);
       const existing = known.get(key);
-      if (completed[key] || existing?.videoId) {
+      const previousUpload = completed[key];
+      if (previousUpload || existing?.videoId) {
         uploaded++;
+        // Older completion records contain only the video ID. Restore their rows once the original files are available.
+        if (!existing && typeof previousUpload === 'string') {
+          const clip = {
+            key, name: file.name, path: file.webkitRelativePath || file.name, size: file.size,
+            date: await fileDate(file), videoId: previousUpload, title: titleFor('{filename}', file.name, 0),
+          };
+          restored.push(clip);
+          known.set(key, clip);
+        }
         continue;
       }
       if (existing) {
@@ -565,8 +583,14 @@ async function importFiles(files, folder = '', unreadable = []) {
       additions.push(clip);
       known.set(key, clip);
     }
-    await save([...clips, ...additions]);
-    const summary = additions.length + ' added · ' + queued + ' already queued · ' + uploaded + ' already uploaded';
+    const next = [...clips, ...additions];
+    for (const clip of restored.sort(compareOldest)) {
+      const position = next.findIndex(item => compareOldest(clip, item) < 0);
+      next.splice(position < 0 ? next.length : position, 0, clip);
+    }
+    await save(next);
+    const summary = additions.length + ' added · ' + queued + ' already queued · ' + uploaded + ' already uploaded'
+      + (restored.length ? ' · ' + restored.length + ' uploaded entries restored' : '');
     if (folder) showFolderReport(folder, selected.length, skipped, summary);
     message(selected.length + ' video(s) found. ' + summary + '.');
   });
@@ -1091,12 +1115,9 @@ for (const button of [ui.deleteSelectedClips, ui.deleteAllClips]) {
 }
 ui.sortQueue.onclick = attempt(() => exclusive(async () => {
   const mode = ui.queueOrder.value;
-  const date = clip => clip.date?.at ?? JSON.parse(clip.key)[2] ?? 0;
-  const byFilename = (a, b) => a.path.localeCompare(b.path, undefined, { numeric: true });
-  const order = reorderPending(clips, (a, b) => {
-    const difference = mode === 'filename' ? 0 : mode === 'newest' ? date(b) - date(a) : date(a) - date(b);
-    return difference || byFilename(a, b);
-  });
+  const compare = mode === 'filename' ? compareClipPaths
+    : mode === 'newest' ? (a, b) => clipDate(b) - clipDate(a) || compareClipPaths(a, b) : compareOldest;
+  const order = [...clips].sort(compare);
   await save(alignQueueReleases(order));
   message('Upload order and release dates saved.');
 }));
