@@ -189,7 +189,8 @@ function render() {
   ui.connectAccount.textContent = remembered ? 'Reconnect YouTube' : 'Connect YouTube';
   ui.dashboardConnect.textContent = label;
   ui.switchAccount.hidden = !remembered;
-  for (const control of [ui.client, ui.loginHint, ui.analyticsAccess, ui.deviceSync, ui.connectAccount, ui.switchAccount, ui.dashboardConnect]) {
+  ui.disconnectAccount.hidden = !channel;
+  for (const control of [ui.client, ui.loginHint, ui.analyticsAccess, ui.deviceSync, ui.connectAccount, ui.switchAccount, ui.disconnectAccount, ui.dashboardConnect]) {
     control.disabled = running || connecting;
   }
   const pending = clips.filter(canReorder);
@@ -316,12 +317,20 @@ async function importFiles(files) {
   });
 }
 
-function forgetSession() {
+function forgetSession(expectedToken) {
   try { sessionStorage.removeItem(sessionKey); } catch {}
+  void storage('readwrite', store => {
+    if (!expectedToken) return store.delete(sessionKey);
+    const request = store.get(sessionKey);
+    request.onsuccess = () => {
+      if (request.result?.token === expectedToken) store.delete(sessionKey);
+    };
+    return request;
+  }).catch(() => {});
 }
 
 function expireConnection() {
-  forgetSession();
+  forgetSession(accessToken);
   clearTimeout(expiryTimer);
   accessToken = null;
   channel = null;
@@ -404,12 +413,17 @@ function activateChannel(item, analytics, driveSync) {
 
 async function restoreConnection() {
   if (connecting || running || channel) return;
-  let saved;
-  try { saved = JSON.parse(sessionStorage.getItem(sessionKey)); } catch { forgetSession(); }
-  if (!saved) return;
+  let saved = await storage('readonly', store => store.get(sessionKey)).catch(() => null);
+  if (!saved) {
+    try { saved = JSON.parse(sessionStorage.getItem(sessionKey)); } catch {}
+  }
+  if (!saved || connecting || running || channel) return;
   if (!remembered || saved.clientId !== remembered.clientId || saved.channelId !== remembered.id ||
       typeof saved.token !== 'string' || !saved.token || !Number.isFinite(saved.expiresAt) || saved.expiresAt <= Date.now()) {
-    return expireConnection();
+    forgetSession(saved.token);
+    ui.channel.textContent = 'Saved YouTube session ended. Reconnect to continue.';
+    ui.dashboardStatus.textContent = ui.channel.textContent;
+    return;
   }
   connecting = true;
   accessToken = saved.token;
@@ -479,11 +493,11 @@ async function connect(switching = false) {
     remembered = { id: channel.id, title: channel.title, clientId, hint: ui.loginHint.value.trim(), analytics, driveSync: syncEnabled };
     localStorage.setItem('shorts-client-id', clientId);
     localStorage.setItem('shorts-last-channel', JSON.stringify(remembered));
-    try {
-      sessionStorage.setItem(sessionKey, JSON.stringify({
-        token: accessToken, expiresAt: tokenExpiry, channelId: channel.id, clientId, analytics, driveSync: syncEnabled,
-      }));
-    } catch {}
+    const session = {
+      token: accessToken, expiresAt: tokenExpiry, channelId: channel.id, clientId, analytics, driveSync: syncEnabled,
+    };
+    try { sessionStorage.setItem(sessionKey, JSON.stringify(session)); } catch {}
+    try { await storage('readwrite', store => store.put(session, sessionKey)); } catch {}
     document.querySelector('[data-view="dashboard-view"]').click();
   } catch (error) {
     accessToken = null;
@@ -625,6 +639,15 @@ async function runQueue() {
 ui.origin.textContent = 'Authorized origin: ' + location.origin;
 ui.account.onsubmit = attempt(() => connect());
 ui.switchAccount.onclick = attempt(() => connect(true));
+ui.disconnectAccount.onclick = () => {
+  if (running || connecting) return;
+  forgetSession();
+  clearTimeout(expiryTimer);
+  accessToken = null;
+  channel = null;
+  ui.channel.textContent = 'YouTube disconnected.';
+  render();
+};
 ui.dashboardConnect.onclick = attempt(async () => {
   if (remembered && ui.client.value === remembered.clientId) return connect();
   document.querySelector('[data-view="settings-view"]').click();
