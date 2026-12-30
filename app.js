@@ -1,5 +1,5 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, releaseAt, videoPageLink } from './dashboard.mjs?v=17';
+import { dashboard, releaseAt, videoPageLink } from './dashboard.mjs?v=18';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, reorderPending, fileDate } from './queue.mjs';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
@@ -756,4 +756,5 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
     message('Offline startup could not be enabled. Queue changes still save in this browser.');
   });
 }
+
 

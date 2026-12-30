@@ -1,4 +1,4 @@
-import { durationSeconds, formatDuration, videoRetention } from './video-retention.mjs?v=17';
+import { durationSeconds, formatDuration, videoRetention } from './video-retention.mjs?v=18';
 
 const eastern = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -130,6 +130,12 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   let firstContentRequest;
   let nextComments;
   let commentTarget;
+  let communityChannel = null;
+  let communityRequest = 0;
+  let communityBusy = false;
+  let communityThreads = [];
+  let communityVideos = new Map();
+  let communityLoaded = false;
   let dailyReport;
   let analyticsChannel;
   let analyticsRequest;
@@ -147,6 +153,17 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     channelKey = id;
     videos = new Map();
     nextContent = nextComments = dailyReport = null;
+    communityRequest++;
+    communityBusy = false;
+    ui.loadComments.disabled = false;
+    communityThreads = [];
+    communityVideos = new Map();
+    communityLoaded = false;
+    communityChannel = null;
+    ui.communityCount.textContent = '';
+    ui.communityCommentCount.textContent = ui.communityViews.textContent = '—';
+    ui.communityStatsStatus.textContent = '';
+    ui.moreComments.hidden = true;
     contentChannel = null;
     for (const area of [ui.contentRows, ui.analyticsTotals, ui.analyticsRows, ui.commentRows]) area.replaceChildren();
     for (const status of [ui.contentStatus, ui.analyticsStatus, ui.commentStatus]) status.textContent = '';
@@ -498,45 +515,208 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     }
   }
 
-  async function loadComments(append) {
-    const channel = currentChannel();
-    if (!channel) throw new Error('Connect YouTube before loading comments.');
-    const target = append ? commentTarget : ui.commentVideo.value.trim();
-    const id = target ? videoId(target) : '';
-    const data = await api('commentThreads', {
-      part: 'snippet', maxResults: 25, order: 'time', textFormat: 'plainText',
-      ...(id ? { videoId: id } : { allThreadsRelatedToChannelId: channel.id }),
-      ...(append && nextComments ? { pageToken: nextComments } : {}),
-    });
-    if (currentChannel() !== channel) return;
-    if (!append) ui.commentRows.replaceChildren();
-    for (const item of data.items || []) {
-      const comment = item.snippet.topLevelComment.snippet;
-      const card = element('article');
-      card.className = 'comment';
-      card.append(element('strong', comment.authorDisplayName), element('p', comment.textDisplay));
-      if (item.snippet.videoId) card.append(videoPageLink(item.snippet.videoId, 'View video details'));
-      ui.commentRows.append(card);
+  function relativeDate(value) {
+    const elapsed = Date.now() - Date.parse(value);
+    if (!Number.isFinite(elapsed)) return '';
+    const seconds = Math.max(0, elapsed / 1000);
+    for (const [unit, divisor] of [['year',31536000], ['month',2592000], ['week',604800], ['day',86400], ['hour',3600], ['minute',60]]) {
+      if (seconds >= divisor) return new Intl.RelativeTimeFormat(undefined, {numeric:'auto'}).format(-Math.floor(seconds / divisor), unit);
     }
-    commentTarget = target;
-    nextComments = data.nextPageToken;
-    ui.commentStatus.textContent = ui.commentRows.children.length + ' comments loaded.';
+    return 'Just now';
   }
 
-  function bind(button, status, action, more) {
-    button.onclick = async () => {
-      button.disabled = true;
-      if (more) more.disabled = true;
-      status.textContent = 'Loading…';
-      try { await action(); }
-      catch (error) { status.textContent = error.message; }
-      finally {
-        button.disabled = false;
-        if (more) more.disabled = false;
-        ui.moreContent.disabled = Boolean(historyRequest) || !nextContent;
-        ui.moreComments.disabled = !nextComments;
+  function commentAvatar(comment) {
+    const avatar = element('span', (comment.authorDisplayName || '?').trim().charAt(0).toUpperCase() || '?');
+    avatar.className = 'community-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    try {
+      const url = new URL(comment.authorProfileImageUrl);
+      if (url.protocol !== 'https:' || !/(^|\.)(googleusercontent\.com|ggpht\.com|ytimg\.com)$/.test(url.hostname)) return avatar;
+      const image = element('img');
+      image.alt = '';
+      image.loading = 'lazy';
+      image.referrerPolicy = 'no-referrer';
+      image.onerror = () => image.remove();
+      image.src = url.href;
+      avatar.append(image);
+    } catch {}
+    return avatar;
+  }
+
+  function discussionLink(id, commentId, label) {
+    if (!videoIdPattern.test(id || '')) return;
+    const link = element('a', label);
+    const url = new URL('https://www.youtube.com/watch');
+    url.searchParams.set('v', id);
+    if (commentId) url.searchParams.set('lc', commentId);
+    link.href = url.href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.className = 'community-reply-link';
+    return link;
+  }
+
+  function commentBody(comment) {
+    const body = element('div');
+    body.className = 'community-comment-body';
+    body.append(commentAvatar(comment));
+    const content = element('div');
+    content.className = 'community-comment-text';
+    const meta = element('div');
+    meta.className = 'community-author';
+    meta.append(element('strong', comment.authorDisplayName || 'YouTube viewer'));
+    if (comment.publishedAt) {
+      const time = element('time', relativeDate(comment.publishedAt));
+      time.dateTime = comment.publishedAt;
+      time.title = new Date(comment.publishedAt).toLocaleString();
+      meta.append(time);
+    }
+    content.append(meta, element('p', comment.textDisplay || comment.textOriginal || ''));
+    body.append(content);
+    return { body, content };
+  }
+
+  function renderCommunity() {
+    const filter = ui.commentFilter.value;
+    const threads = communityThreads.filter(item => filter === 'all' || (filter === 'unanswered' ? !item.snippet.totalReplyCount : Boolean(item.snippet.totalReplyCount)));
+    ui.commentRows.replaceChildren();
+    ui.communityCount.textContent = communityLoaded ? threads.length + ' shown' : '';
+    for (const item of threads) {
+      const snippet = item.snippet;
+      const top = snippet.topLevelComment;
+      if (!top?.snippet) continue;
+      const id = snippet.videoId || top.snippet.videoId;
+      const video = communityVideos.get(id) || videos.get(id);
+      const card = element('article');
+      card.className = 'community-thread';
+      if (videoIdPattern.test(id || '')) {
+        const header = videoPageLink(id, video?.snippet?.title || 'View video', video);
+        header.classList.add('community-video');
+        card.append(header);
       }
-    };
+      const {body, content} = commentBody(top.snippet);
+      const actions = element('div');
+      actions.className = 'community-comment-actions';
+      actions.append(element('span', number(top.snippet.likeCount ?? 0) + ' likes'));
+      const reply = discussionLink(id, top.id, 'Reply on YouTube ↗');
+      if (reply) actions.append(reply);
+      content.append(actions);
+      const count = snippet.totalReplyCount || 0;
+      if (count) {
+        const details = element('details');
+        details.className = 'community-replies';
+        details.append(element('summary', number(count) + (count === 1 ? ' reply' : ' replies')));
+        const replies = item.replies?.comments || [];
+        for (const child of replies) if (child.snippet) details.append(commentBody(child.snippet).body);
+        if (replies.length < count) {
+          const full = discussionLink(id, top.id, 'View full discussion on YouTube ↗');
+          if (full) details.append(full);
+          else details.append(element('p', 'Additional replies are available on YouTube.'));
+        }
+        content.append(details);
+      } else {
+        const badge = element('span', 'No replies yet');
+        badge.className = 'community-unanswered';
+        content.append(badge);
+      }
+      card.append(body);
+      ui.commentRows.append(card);
+    }
+    if (communityLoaded && !threads.length) {
+      const empty = element('p', filter === 'all' ? 'No comments found.' : 'No matching comments among the loaded threads.');
+      empty.className = 'community-empty';
+      ui.commentRows.append(empty);
+    }
+  }
+
+  async function loadCommunityStats(channel, version) {
+    ui.communityCommentCount.textContent = ui.communityViews.textContent = '—';
+    ui.communityStatsStatus.textContent = channel?.analytics ? 'Loading channel activity…' : 'Connect with analytics access for 28-day channel activity.';
+    if (!channel?.analytics) return;
+    const end = new Date(dateKey(Date.now()) + 'T00:00:00Z');
+    end.setUTCDate(end.getUTCDate() - 1);
+    const start = new Date(end);
+    start.setUTCDate(start.getUTCDate() - 27);
+    const params = {ids:'channel==MINE', startDate:start.toISOString().slice(0,10), endDate:end.toISOString().slice(0,10), metrics:'comments,views'};
+    try {
+      const report = await request('https://youtubeanalytics.googleapis.com/v2/reports?' + new URLSearchParams(params));
+      if (version !== communityRequest || currentChannel() !== channel) return;
+      const values = report.rows?.[0];
+      if (values) {
+        ui.communityCommentCount.textContent = number(values[0]);
+        ui.communityViews.textContent = number(values[1]);
+      }
+      ui.communityStatsStatus.textContent = values ? params.startDate + ' – ' + params.endDate + ' · Recent data may lag.' : 'No activity report for this period.';
+    } catch (error) {
+      if (version === communityRequest && currentChannel() === channel) ui.communityStatsStatus.textContent = error.message;
+    }
+  }
+
+  async function loadComments(append = false) {
+    const channel = currentChannel();
+    if (communityBusy && communityChannel === channel) return;
+    if (communityChannel !== channel) {
+      communityRequest++;
+      communityBusy = false;
+      communityThreads = [];
+      communityVideos = new Map();
+      communityLoaded = false;
+      nextComments = null;
+      ui.commentRows.replaceChildren();
+      ui.communityCount.textContent = '';
+      ui.loadComments.disabled = ui.commentVideo.disabled = ui.clearCommentVideo.disabled = false;
+      ui.commentSearchForm.querySelector('button[type=submit]').disabled = false;
+    }
+    if (append && !nextComments) return;
+    communityChannel = channel;
+    ui.communityConnect.hidden = Boolean(channel);
+    if (!channel) {
+      ui.commentStatus.textContent = 'Connect YouTube to see your channel comments.';
+      ui.moreComments.hidden = true;
+      ui.communityStatsStatus.textContent = '';
+      return;
+    }
+    const target = append ? commentTarget : ui.commentVideo.value.trim();
+    let id;
+    try { id = target ? videoId(target) : ''; }
+    catch (error) { ui.commentStatus.textContent = error.message; return; }
+    const version = append ? communityRequest : ++communityRequest;
+    communityBusy = true;
+    ui.loadComments.disabled = ui.moreComments.disabled = ui.commentVideo.disabled = ui.clearCommentVideo.disabled = true;
+    ui.commentSearchForm.querySelector('button[type=submit]').disabled = true;
+    ui.commentStatus.textContent = 'Loading comments…';
+    if (!append) void loadCommunityStats(channel, version);
+    try {
+      const data = await api('commentThreads', {
+        part: 'snippet,replies', maxResults: 25, order: 'time', textFormat: 'plainText',
+        ...(id ? { videoId: id } : { allThreadsRelatedToChannelId: channel.id }),
+        ...(append && nextComments ? { pageToken: nextComments } : {}),
+      });
+      if (version !== communityRequest || currentChannel() !== channel) return;
+      const items = (data.items || []).filter(item => item.snippet?.topLevelComment?.snippet);
+      const ids = [...new Set(items.map(item => item.snippet.videoId || item.snippet.topLevelComment.snippet.videoId).filter(id => videoIdPattern.test(id || '')))];
+      const details = await videoDetails(ids.filter(id => !videos.has(id) && !communityVideos.has(id))).catch(() => []);
+      if (version !== communityRequest || currentChannel() !== channel) return;
+      if (!append) communityThreads = [];
+      for (const video of details) communityVideos.set(video.id, video);
+      const existing = new Set(communityThreads.map(item => item.id));
+      communityThreads.push(...items.filter(item => !existing.has(item.id)));
+      commentTarget = target;
+      nextComments = data.nextPageToken;
+      communityLoaded = true;
+      renderCommunity();
+      ui.commentStatus.textContent = communityThreads.length + ' comment threads loaded' + (nextComments ? ' · More available' : '') + '.';
+    } catch (error) {
+      if (version === communityRequest && currentChannel() === channel) ui.commentStatus.textContent = error.message;
+    } finally {
+      if (version === communityRequest && currentChannel() === channel) {
+        communityBusy = false;
+        ui.loadComments.disabled = ui.commentVideo.disabled = ui.clearCommentVideo.disabled = false;
+        ui.commentSearchForm.querySelector('button[type=submit]').disabled = false;
+        ui.moreComments.disabled = !nextComments;
+        ui.moreComments.hidden = !nextComments;
+      }
+    }
   }
 
   let overviewChannel;
@@ -786,13 +966,14 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     if (view === 'calendar-view') renderCalendar();
     if (view === 'content-view') void loadHistory();
     if (view === 'analytics-view') void refreshAnalytics();
+    if (view === 'community-view' && (!communityLoaded || communityChannel !== currentChannel())) void loadComments();
     if (view === 'dashboard-view') renderOverview();
   }
 
   function showRoute() {
     const [route] = location.hash.slice(1).split('?');
     if (route.startsWith('video/')) showView('video-view', route.slice('video/'.length));
-    else showView(viewsByRoute.get(route) || 'dashboard-view');
+    else showView(viewsByRoute.get(route === 'comments' ? 'community' : route) || 'dashboard-view');
   }
 
   function navigate(hash) {
@@ -841,8 +1022,12 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     }));
   };
   ui.loadAnalytics.onclick = refreshAnalytics;
-  bind(ui.loadComments, ui.commentStatus, () => loadComments(false), ui.moreComments);
-  bind(ui.moreComments, ui.commentStatus, () => loadComments(true), ui.loadComments);
+  ui.communityConnect.onclick = () => navigate('#settings?return=community');
+  ui.loadComments.onclick = () => loadComments();
+  ui.moreComments.onclick = () => loadComments(true);
+  ui.commentFilter.onchange = renderCommunity;
+  ui.commentSearchForm.onsubmit = event => { event.preventDefault(); void loadComments(); };
+  ui.clearCommentVideo.onclick = () => { ui.commentVideo.value = ''; void loadComments(); };
   ui.downloadAnalytics.onclick = () => {
     if (!dailyReport?.rows?.length) return;
     const csv = [dailyReport.columnHeaders.map(item => item.name), ...dailyReport.rows].map(row => row.join(',')).join('\r\n');
@@ -860,13 +1045,17 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       renderCalendar();
       renderOverview();
       if (!ui['analytics-view'].hidden && analyticsChannel !== currentChannel()) void refreshAnalytics();
+      if (!ui['community-view'].hidden && communityChannel !== currentChannel()) void loadComments();
       void renderVideo();
     },
     afterConnect() {
       const [route, query] = location.hash.slice(1).split('?');
-      const id = new URLSearchParams(query).get('video');
+      const params = new URLSearchParams(query);
+      const id = params.get('video');
+      if (route === 'settings' && params.get('return') === 'community') return navigate('#community');
       navigate(route === 'settings' && id && videoIdPattern.test(id) ? videoPageHash(id) : route && route !== 'settings' ? location.hash : '#dashboard');
     },
   };
 }
+
 

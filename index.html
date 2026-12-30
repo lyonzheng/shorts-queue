@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Shorts Queue</title>
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=17" type="module"></script>
+<script src="app.js?v=18" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -17,11 +17,11 @@
 <nav class="tabs" aria-label="Studio navigation">
 <button data-view="dashboard-view" aria-current="page"><span class="desktop-label">Dashboard</span><span class="mobile-only nav-label"><span aria-hidden="true" class="nav-icon">⌂</span>Home</span></button>
 <button data-view="content-view"><span class="desktop-label">Content</span><span class="mobile-only nav-label"><span aria-hidden="true" class="nav-icon">▤</span>Content</span></button>
-<button data-view="queue-view" class="subnav"><span class="desktop-label">Upload queue</span><span class="mobile-only nav-label"><span aria-hidden="true" class="nav-icon">↑</span>Upload</span></button>
+<button data-view="queue-view" data-mobile-more class="subnav">Upload queue</button>
 <button data-view="calendar-view" data-mobile-more class="subnav">Calendar</button>
 <button data-view="devices-view" data-mobile-more class="subnav">Other devices</button>
 <button data-view="analytics-view"><span class="desktop-label">Analytics</span><span class="mobile-only nav-label"><span aria-hidden="true" class="nav-icon">▥</span>Analytics</span></button>
-<button data-view="comments-view" data-mobile-more>Comments</button>
+<button data-view="community-view"><span class="desktop-label">Community</span><span class="mobile-only nav-label"><span aria-hidden="true" class="nav-icon community-nav-icon"></span>Community</span></button>
 <button data-view="settings-view" data-mobile-more>Settings</button>
 <button id="mobileMore" class="mobile-only" type="button" aria-expanded="false" aria-label="More navigation options"><span aria-hidden="true" class="nav-icon">☰</span>More</button>
 </nav>
@@ -57,7 +57,7 @@
 <section aria-labelledby="recentCommentsHeading">
 <h2 id="recentCommentsHeading">Recent comments</h2>
 <div id="dashboardComments" class="card-content"><p class="muted">Connect YouTube to load recent comments.</p></div>
-<button class="text-button" data-go="comments-view">Go to comments</button>
+<button class="text-button" data-go="community-view">Open community</button>
 </section>
 </div>
 </div>
@@ -175,14 +175,30 @@
 <h3>Top videos by views</h3>
 <div class="table"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">Title</th><th role="columnheader">Views</th><th role="columnheader">Watch minutes</th><th role="columnheader">Average view</th><th role="columnheader">Subscribers gained</th></tr></thead><tbody role="rowgroup" id="analyticsRows"></tbody></table></div>
 </section>
-<section id="comments-view" hidden aria-labelledby="comments-title">
-<h2 id="comments-title">Comments</h2>
-<div class="actions"><label>Filter by video ID or YouTube link<input id="commentVideo" type="search"></label><button id="loadComments">Load comments</button><button id="moreComments" disabled>Load more</button></div>
-<p id="commentStatus" role="status"></p>
-<div id="commentRows"></div>
+<div id="community-view" hidden aria-labelledby="community-title">
+<div class="dashboard-heading community-heading">
+<h1 id="community-title">Community</h1>
+<div class="actions"><button id="communityConnect" type="button" data-go="settings-view">Connect YouTube</button><button id="loadComments" type="button">Refresh</button></div>
+</div>
+<div class="community-metrics" aria-label="Channel activity over the last 28 days">
+<article><span>Comments · 28 days</span><strong id="communityCommentCount">—</strong></article>
+<article><span>Views · 28 days</span><strong id="communityViews">—</strong></article>
+</div>
+<p id="communityStatsStatus" class="muted" role="status"></p>
+<section class="community-feed" aria-labelledby="comments-title">
+<div class="bar"><h2 id="comments-title">Comments</h2><span id="communityCount" class="muted"></span></div>
+<div class="community-filters">
+<label>Discussion<select id="commentFilter"><option value="all">All comments</option><option value="unanswered">No replies</option><option value="answered">With replies</option></select></label>
+<details id="commentVideoFilter"><summary>Filter by video</summary><form id="commentSearchForm"><label>Video ID or YouTube link<input id="commentVideo" type="search" placeholder="Paste a video link"></label><button type="submit">Apply</button><button type="button" id="clearCommentVideo">Clear</button></form></details>
+</div>
+<p id="commentStatus" class="community-status" role="status"></p>
+<div id="commentRows" class="community-list"></div>
+<button id="moreComments" class="community-more" disabled hidden>Load more comments</button>
 </section>
+</div>
 </main>
 </div>
 </body>
 </html>
+
 
