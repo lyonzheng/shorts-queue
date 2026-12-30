@@ -122,12 +122,24 @@ async function save(nextClips = clips, nextCompleted = completed, nextUploads = 
   deviceSync.schedule();
 }
 
-function renderQueueSelection(pending = clips.filter(canReorder)) {
+function matchingClips() {
+  const terms = ui.queueSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return clips;
+  return clips.filter(clip => {
+    const searchable = (clip.path + ' ' + clip.title).toLowerCase();
+    return terms.every(term => searchable.includes(term));
+  });
+}
+
+function renderQueueSelection(visible = matchingClips(), pending = clips.filter(canReorder)) {
   const count = selectedClips.size;
-  ui.selectionCount.textContent = count + ' selected';
-  ui.selectAllClips.checked = clips.length > 0 && count === clips.length;
-  ui.selectAllClips.indeterminate = count > 0 && count < clips.length;
-  ui.selectAllClips.disabled = ui.deleteAllClips.disabled = running || !clips.length;
+  const visibleCount = visible.filter(clip => selectedClips.has(clip.key)).length;
+  const outsideSearch = count - visibleCount;
+  ui.selectionCount.textContent = count + ' selected' + (outsideSearch ? ' · ' + outsideSearch + ' outside search' : '');
+  ui.selectAllClips.checked = visible.length > 0 && visibleCount === visible.length;
+  ui.selectAllClips.indeterminate = visibleCount > 0 && visibleCount < visible.length;
+  ui.selectAllClips.disabled = running || !visible.length;
+  ui.deleteAllClips.disabled = running || !clips.length;
   ui.deleteSelectedClips.disabled = running || !count;
   ui.moveSelectedUp.disabled = running || !canMovePending(pending, selectedClips, -1);
   ui.moveSelectedDown.disabled = running || !canMovePending(pending, selectedClips, 1);
@@ -360,15 +372,23 @@ function render() {
   for (const control of [ui.client, ui.loginHint, ui.analyticsAccess, ui.deviceSync, ui.connectAccount, ui.switchAccount, ui.disconnectAccount, ui.dashboardConnect, ui.reconnectYouTube]) {
     control.disabled = running || connecting;
   }
+  renderQueue();
+}
+
+function renderQueue() {
   const pending = clips.filter(canReorder);
   ui.sortQueue.disabled = ui.reverseQueue.disabled = running || pending.length < 2;
   const queueKeys = new Set(clips.map(clip => clip.key));
   for (const key of selectedClips) {
     if (!queueKeys.has(key)) selectedClips.delete(key);
   }
-  renderQueueSelection(pending);
+  const visible = matchingClips();
+  ui.queueSearchStatus.textContent = ui.queueSearch.value.trim()
+    ? (visible.length ? visible.length + ' of ' + clips.length + ' clips match' : 'No clips match your search.')
+    : '';
+  renderQueueSelection(visible, pending);
   ui.queue.replaceChildren();
-  for (const clip of clips) {
+  for (const clip of visible) {
     const row = ui.queue.insertRow();
     row.setAttribute('role', 'row');
     const selection = document.createElement('input');
@@ -379,7 +399,7 @@ function render() {
     selection.onchange = () => {
       if (selection.checked) selectedClips.add(clip.key);
       else selectedClips.delete(clip.key);
-      renderQueueSelection();
+      renderQueueSelection(visible, pending);
     };
     const clipLabel = document.createElement('label');
     clipLabel.className = 'queue-clip';
@@ -1035,12 +1055,16 @@ ui.dashboardConnect.onclick = ui.reconnectYouTube.onclick = attempt(async () => 
     throw error;
   }
 });
+ui.queueSearch.oninput = renderQueue;
 ui.selectAllClips.onchange = () => {
   const checked = ui.selectAllClips.checked;
-  selectedClips.clear();
-  if (checked) clips.forEach(clip => selectedClips.add(clip.key));
+  const visible = matchingClips();
+  for (const clip of visible) {
+    if (checked) selectedClips.add(clip.key);
+    else selectedClips.delete(clip.key);
+  }
   for (const checkbox of ui.queue.querySelectorAll('input[type="checkbox"]')) checkbox.checked = checked;
-  renderQueueSelection();
+  renderQueueSelection(visible);
 };
 for (const [button, direction] of [[ui.moveSelectedUp, -1], [ui.moveSelectedDown, 1]]) {
   button.onclick = attempt(() => {
