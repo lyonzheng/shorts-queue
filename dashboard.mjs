@@ -27,6 +27,7 @@ export function releaseAt(first, interval, index) {
 }
 
 const dateKey = value => easternClock(value).slice(0, 10);
+const analyticsPeriodKey = 'shorts-analytics-period';
 const number = value => value == null ? '—' : Number(value).toLocaleString();
 const visibility = video => video.status.privacyStatus === 'private' && video.status.publishAt
   ? 'Scheduled' : video.status.privacyStatus.replace(/^./, letter => letter.toUpperCase());
@@ -79,6 +80,8 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   let nextComments;
   let commentTarget;
   let dailyReport;
+  let analyticsChannel;
+  let analyticsRequest;
   const tabs = document.querySelectorAll('[data-view]');
 
   function resetChannel() {
@@ -244,21 +247,22 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   }
 
   const metrics = ['views', 'estimatedMinutesWatched', 'averageViewDuration', 'subscribersGained'];
-  async function loadAnalytics() {
-    const channel = currentChannel();
-    if (!channel?.analytics) throw new Error('Select analytics access in YouTube account and connect again.');
+  async function loadAnalytics(channel) {
     dailyReport = null;
     ui.downloadAnalytics.disabled = true;
     ui.analyticsTotals.replaceChildren();
     ui.analyticsRows.replaceChildren();
-    const end = new Date();
+    if (!channel) throw new Error('Connect YouTube in Settings to load channel analytics.');
+    if (!channel.analytics) throw new Error('Select analytics access in YouTube account and connect again.');
+    const today = dateKey(Date.now());
+    const end = new Date(today + 'T00:00:00Z');
     end.setUTCDate(end.getUTCDate() - 1);
     const start = new Date(end);
     const custom = ui.analyticsDays.value === 'custom';
     if (!custom) start.setUTCDate(start.getUTCDate() - Number(ui.analyticsDays.value) + 1);
-    const firstDate = custom ? ui.analyticsFrom.value : dateKey(start);
-    const lastDate = custom ? ui.analyticsTo.value : dateKey(end);
-    if (!firstDate || !lastDate || firstDate > lastDate || lastDate > dateKey(Date.now())) {
+    const firstDate = custom ? ui.analyticsFrom.value : start.toISOString().slice(0, 10);
+    const lastDate = custom ? ui.analyticsTo.value : end.toISOString().slice(0, 10);
+    if (!firstDate || !lastDate || firstDate > lastDate || lastDate > today) {
       throw new Error('Choose a valid start and end date through today.');
     }
     const params = {
@@ -295,6 +299,27 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     const unavailable = [daily.status === 'rejected' && 'daily CSV', top.status === 'rejected' && 'top videos'].filter(Boolean);
     ui.analyticsStatus.textContent = (values ? params.startDate + ' to ' + params.endDate + '. Recent data may lag.' : 'No totals for this period.')
       + (unavailable.length ? ' YouTube did not return: ' + unavailable.join(', ') + '.' : '');
+  }
+
+  async function refreshAnalytics() {
+    const channel = currentChannel();
+    if (analyticsRequest && analyticsChannel === channel) return;
+    analyticsChannel = channel;
+    const controls = [ui.loadAnalytics, ui.analyticsDays, ui.analyticsType, ui.analyticsFrom, ui.analyticsTo];
+    for (const control of controls) control.disabled = true;
+    ui.analyticsStatus.textContent = 'Loading…';
+    const pending = loadAnalytics(channel);
+    analyticsRequest = pending;
+    try {
+      await pending;
+    } catch (error) {
+      if (currentChannel() === channel) ui.analyticsStatus.textContent = error.message;
+    } finally {
+      if (analyticsRequest === pending) {
+        analyticsRequest = null;
+        for (const control of controls) control.disabled = false;
+      }
+    }
   }
 
   async function loadComments(append) {
@@ -573,6 +598,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     }
     if (view === 'calendar-view') renderCalendar();
     if (view === 'content-view') void loadHistory();
+    if (view === 'analytics-view') void refreshAnalytics();
     if (view === 'dashboard-view') renderOverview();
   }
 
@@ -590,10 +616,25 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   ui.contentSearch.oninput = ui.contentFilter.onchange = renderContent;
   ui.loadContent.onclick = () => loadHistory(true);
   ui.moreContent.onclick = () => loadHistory();
-  ui.analyticsDays.onchange = () => {
+  function syncAnalyticsDateFields() {
     ui.analyticsFromField.hidden = ui.analyticsToField.hidden = ui.analyticsDays.value !== 'custom';
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(analyticsPeriodKey));
+    if (saved && Array.from(ui.analyticsDays.options).some(option => option.value === saved.period)) {
+      ui.analyticsDays.value = saved.period;
+      ui.analyticsFrom.value = saved.from || '';
+      ui.analyticsTo.value = saved.to || '';
+    }
+  } catch {}
+  syncAnalyticsDateFields();
+  ui.analyticsDays.onchange = ui.analyticsFrom.onchange = ui.analyticsTo.onchange = () => {
+    syncAnalyticsDateFields();
+    localStorage.setItem(analyticsPeriodKey, JSON.stringify({
+      period: ui.analyticsDays.value, from: ui.analyticsFrom.value, to: ui.analyticsTo.value,
+    }));
   };
-  bind(ui.loadAnalytics, ui.analyticsStatus, loadAnalytics);
+  ui.loadAnalytics.onclick = refreshAnalytics;
   bind(ui.loadComments, ui.commentStatus, () => loadComments(false), ui.moreComments);
   bind(ui.moreComments, ui.commentStatus, () => loadComments(true), ui.loadComments);
   ui.downloadAnalytics.onclick = () => {
@@ -610,5 +651,6 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   return () => {
     renderCalendar();
     renderOverview();
+    if (!ui['analytics-view'].hidden && analyticsChannel !== currentChannel()) void refreshAnalytics();
   };
 }
