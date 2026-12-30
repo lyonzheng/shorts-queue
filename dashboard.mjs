@@ -64,13 +64,22 @@ function videoUpdate(original, current, values) {
     const description = descriptionChanged ? values.description : (latest.description || '');
     body.snippet = { title, description, categoryId, tags, defaultLanguage, defaultAudioLanguage };
   }
-  if (values.visibility !== editVisibility(original.status)) {
-    if (!['private', 'unlisted', 'public'].includes(values.visibility)) throw new Error('Choose a valid visibility.');
+  const wasScheduled = editVisibility(original.status) === 'scheduled';
+  const staysScheduled = values.visibility === 'scheduled';
+  const dateChanged = wasScheduled && staysScheduled && values.release !== easternClock(original.status.publishAt);
+  if (values.visibility !== editVisibility(original.status) || dateChanged) {
+    if (!(wasScheduled && staysScheduled) && !['private', 'unlisted', 'public'].includes(values.visibility)) {
+      throw new Error('Choose a valid visibility.');
+    }
     if (original.status.privacyStatus !== current.status.privacyStatus || original.status.publishAt !== current.status.publishAt) {
-      throw new Error('The visibility changed on YouTube. Reload the video and try again.');
+      throw new Error('The visibility or schedule changed on YouTube. Reload the video and try again.');
     }
     const { embeddable, publicStatsViewable, license, selfDeclaredMadeForKids } = current.status;
-    body.status = { privacyStatus: values.visibility, embeddable, publicStatsViewable, license, selfDeclaredMadeForKids };
+    body.status = {
+      privacyStatus: staysScheduled ? 'private' : values.visibility,
+      ...(dateChanged ? { publishAt: releaseAt(values.release, 24, 0) } : {}),
+      embeddable, publicStatsViewable, license, selfDeclaredMadeForKids,
+    };
   }
   return body;
 }
@@ -370,7 +379,8 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
         ui.videoEditDescription.value = snippet.description || '';
         ui.videoEditVisibility.value = editVisibility(status);
         ui.videoEditSchedule.hidden = editVisibility(status) !== 'scheduled';
-        ui.videoEditScheduleWarning.hidden = true;
+        ui.videoEditRelease.value = status.publishAt ? easternClock(status.publishAt) : '';
+        ui.videoEditVisibility.onchange();
       }
       const watchable = ['public', 'unlisted'].includes(status.privacyStatus);
       ui.videoWatch.hidden = !watchable;
@@ -413,7 +423,10 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     }
   };
   ui.videoEditVisibility.onchange = () => {
-    ui.videoEditScheduleWarning.hidden = ui.videoEditSchedule.hidden || ui.videoEditVisibility.value === 'scheduled';
+    const showRelease = ui.videoEditVisibility.value === 'scheduled';
+    ui.videoEditReleaseField.hidden = !showRelease;
+    ui.videoEditRelease.required = showRelease;
+    ui.videoEditScheduleWarning.hidden = ui.videoEditSchedule.hidden || showRelease;
   };
   ui.videoEditForm.onsubmit = async event => {
     event.preventDefault();
@@ -423,6 +436,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       title: ui.videoEditTitle.value.trim(),
       description: ui.videoEditDescription.value.replace(/\r\n?/g, '\n'),
       visibility: ui.videoEditVisibility.value,
+      release: ui.videoEditRelease.value,
     };
     job.saving = true;
     ui.videoEditFields.disabled = true;

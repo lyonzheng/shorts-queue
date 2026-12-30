@@ -1,5 +1,5 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=29';
+import { dashboard, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=31';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, fileDate } from './queue.mjs?v=19';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
@@ -313,9 +313,10 @@ function render() {
   ui.count.textContent = clips.filter(clip => clip.videoId).length + ' / ' + clips.length + ' uploaded';
   ui.pause.disabled = !running || paused;
   ui.chooseFolder.disabled = ui.reopenFolder.disabled = running || loadingFolder;
-  for (const input of [ui.files, ui.folder, ui.apply, ui.prune, ui.sortQueue, ui.reverseQueue, ui.queueOrder]) {
+  for (const input of [ui.files, ui.folder, ui.apply, ui.sortQueue, ui.reverseQueue, ui.queueOrder]) {
     input.disabled = running;
   }
+  ui.prune.disabled = running || !clips.some(clip => clip.videoId);
   renderDashboard();
   const label = remembered ? 'Reconnect ' + remembered.title : 'Connect YouTube';
   ui.connectAccount.textContent = remembered ? 'Reconnect YouTube' : 'Connect YouTube';
@@ -388,7 +389,18 @@ function render() {
       }
     }
     const actions = row.insertCell();
-    if (canReorder(clip)) {
+    if (clip.videoId) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = 'Remove from queue';
+      remove.setAttribute('aria-label', 'Remove uploaded clip ' + clip.title + ' from queue');
+      remove.disabled = running;
+      remove.onclick = attempt(() => exclusive(async () => {
+        await deleteClips(clips.filter(item => item.key === clip.key && item.videoId));
+        message('Uploaded clip removed from the queue.');
+      }));
+      actions.append(remove);
+    } else if (canReorder(clip)) {
       const position = pending.indexOf(clip);
       for (const [label, direction] of [['Move up', -1], ['Move down', 1]]) {
         const button = document.createElement('button');
@@ -1029,7 +1041,12 @@ ui.apply.onclick = attempt(() => exclusive(async () => {
   await save(updated);
   message('Settings applied to ' + count + ' unstarted clip(s).');
 }));
-ui.prune.onclick = attempt(() => exclusive(() => deleteClips(clips.filter(clip => clip.videoId))));
+ui.prune.onclick = attempt(() => exclusive(async () => {
+  const uploaded = clips.filter(clip => clip.videoId);
+  if (!uploaded.length) return;
+  await deleteClips(uploaded);
+  message('Removed ' + uploaded.length + ' uploaded clip(s) from the queue.');
+}));
 ui.start.onclick = attempt(runQueue);
 ui.pause.onclick = () => {
   paused = true;
