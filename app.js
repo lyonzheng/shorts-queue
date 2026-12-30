@@ -7,6 +7,15 @@ const fileMap = new Map();
 const selectedClips = new Set();
 let completed = {};
 let lastScheduledReleases = {};
+let recentUploads = {};
+const uploadWindow = 24 * 60 * 60 * 1000;
+const pacificClock = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit',
+  day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+const resetDisplay = new Intl.DateTimeFormat(undefined, {
+  month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+});
 const database = indexedDB.open('shorts-queue', 1);
 database.onupgradeneeded = () => database.result.createObjectStore('workspace');
 const db = new Promise((resolve, reject) => {
@@ -82,7 +91,7 @@ async function storage(mode, operation) {
 }
 
 const load = () => storage('readonly', store => store.get('queue'));
-async function save(nextClips = clips, nextCompleted = completed) {
+async function save(nextClips = clips, nextCompleted = completed, nextUploads = recentUploads) {
   const releases = { ...lastScheduledReleases };
   for (const clip of clips) {
     const release = Date.parse(clip.release);
@@ -90,10 +99,13 @@ async function save(nextClips = clips, nextCompleted = completed) {
       releases[clip.channelId] = release;
     }
   }
-  await storage('readwrite', store => store.put({ clips: nextClips, completed: nextCompleted, lastScheduledReleases: releases }, 'queue'));
+  await storage('readwrite', store => store.put({
+    clips: nextClips, completed: nextCompleted, lastScheduledReleases: releases, recentUploads: nextUploads,
+  }, 'queue'));
   clips = nextClips;
   completed = nextCompleted;
   lastScheduledReleases = releases;
+  recentUploads = nextUploads;
   if (queueEvents) queueEvents.postMessage('changed');
   else localStorage.setItem(queueEventKey, crypto.randomUUID());
   deviceSync.schedule();
@@ -203,6 +215,7 @@ function applyStoredQueue(saved) {
   clips = Array.isArray(saved) ? saved : saved?.clips || [];
   completed = saved?.completed || {};
   lastScheduledReleases = saved?.lastScheduledReleases || {};
+  recentUploads = saved?.recentUploads || {};
 }
 
 async function exclusive(action) {
@@ -255,8 +268,43 @@ setInterval(() => {
 document.querySelector('[data-view="settings-view"]').addEventListener('click', updateTokenClock);
 document.addEventListener('visibilitychange', updateTokenClock);
 
+function nextApiReset(now = Date.now()) {
+  const day = pacificClock.format(now).slice(0, 10);
+  const midnightUtc = Date.parse(day + 'T00:00:00Z') + uploadWindow;
+  const daylightCandidate = midnightUtc + 7 * 3600000;
+  return pacificClock.format(daylightCandidate).endsWith('00:00')
+    ? daylightCandidate : midnightUtc + 8 * 3600000;
+}
+
+function recentChannelUploads(channelId, now) {
+  return (recentUploads[channelId] || []).filter(time => time > now - uploadWindow && time <= now);
+}
+
+function updateUsageReset() {
+  const now = Date.now();
+  ui.apiUsageReset.textContent = 'Next daily YouTube API quota reset: ' + resetDisplay.format(nextApiReset(now)) + ' (midnight Pacific).';
+  const channelId = channel?.id || remembered?.id;
+  const uploads = recentChannelUploads(channelId, now);
+  let lastEstimate = 0;
+  if (channelId) {
+    try { lastEstimate = Number(localStorage.getItem('shorts-channel-retry:' + channelId)); } catch {}
+  }
+  if (lastEstimate > now || uploads.length) {
+    const retryAt = lastEstimate > now ? lastEstimate : Math.min(...uploads) + uploadWindow;
+    ui.channelUsageReset.textContent = 'Estimated channel retry time: ' + resetDisplay.format(retryAt) + '.';
+  } else {
+    ui.channelUsageReset.textContent = 'Channel retry estimate appears after a recorded upload or a channel-limit error.';
+  }
+}
+
+document.querySelector('[data-view="settings-view"]').addEventListener('click', updateUsageReset);
+setInterval(() => {
+  if (!document.hidden && !ui['settings-view'].hidden) updateUsageReset();
+}, 60000);
+
 function render() {
   updateTokenClock();
+  updateUsageReset();
   ui.count.textContent = clips.filter(clip => clip.videoId).length + ' / ' + clips.length + ' uploaded';
   ui.start.disabled = running || loadingFolder || !channel || !clips.some(clip => !clip.videoId);
   ui.pause.disabled = !running || paused;
@@ -523,13 +571,22 @@ async function responseError(response) {
   const body = await response.json().catch(() => ({}));
   const reason = body.error?.errors?.[0]?.reason;
   if (reason === 'uploadLimitExceeded') {
-    return new Error('Your YouTube channel reached its upload limit. Keep the queue and try again in 24 hours.');
+    const now = Date.now();
+    const channelId = channel?.id || remembered?.id;
+    const uploads = recentChannelUploads(channelId, now);
+    const retryAt = (uploads.length ? Math.min(...uploads) : now) + uploadWindow;
+    if (channelId) {
+      try { localStorage.setItem('shorts-channel-retry:' + channelId, String(retryAt)); } catch {}
+    }
+    updateUsageReset();
+    const basis = uploads.length ? 'Based on the earliest upload Shorts Queue recorded in the past 24 hours.' : 'YouTube recommends waiting 24 hours.';
+    return new Error('Your YouTube channel reached its upload limit. Estimated retry: ' + resetDisplay.format(retryAt) + '. ' + basis);
   }
   if (reason === 'dailyLimitExceeded') {
-    return new Error('The Google Cloud project reached its daily YouTube API quota. Keep the queue and retry after midnight Pacific Time.');
+    return new Error('The Google Cloud project reached its daily YouTube API quota. Retry after ' + resetDisplay.format(nextApiReset()) + ' (midnight Pacific).');
   }
   if (reason === 'quotaExceeded') {
-    return new Error('The Google Cloud project reached a YouTube API quota. Check YouTube Data API quotas in Google Cloud. Daily quotas reset at midnight Pacific Time.');
+    return new Error('The Google Cloud project reached a YouTube API quota. Check YouTube Data API quotas in Google Cloud. The next daily reset is ' + resetDisplay.format(nextApiReset()) + ' (midnight Pacific).');
   }
   if (reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded') {
     return new Error('YouTube limited the request rate. Wait a short while, then start uploads again.');
@@ -714,6 +771,10 @@ async function uploadResponse(response, clip) {
     const uploaded = await response.json();
     if (!uploaded.id) throw new Error('YouTube did not return a video ID. Check Studio before retrying.');
     Object.assign(clip, { videoId: uploaded.id, offset: clip.size, session: null, finalSent: false, note: '' });
+    const now = Date.now();
+    const channelId = clip.channelId;
+    await save(clips, completed, { ...recentUploads, [channelId]: [...recentChannelUploads(channelId, now), now] });
+    return;
   } else {
     throw await responseError(response);
   }

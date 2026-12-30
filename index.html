@@ -6,7 +6,7 @@
 <title>Shorts Queue</title>
 <link rel="stylesheet" href="style.css?v=19">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=25" type="module"></script>
+<script src="app.js?v=26" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -69,6 +69,9 @@
 <label class="analytics-access"><input id="deviceSync" type="checkbox"> Share read-only queue progress across devices with Google Drive</label>
 <p id="channel">No channel connected</p>
 <p id="tokenTimeLeft" class="muted">Connect YouTube to see the time remaining.</p>
+<h3>YouTube upload limits</h3>
+<p id="apiUsageReset" class="muted"></p>
+<p id="channelUsageReset" class="muted"></p>
 <details><summary>Google Cloud setup</summary><p>Enable YouTube Data API v3, configure the consent screen, add yourself as a test user if needed, and create a Web application OAuth client. Add this site’s origin to Authorized JavaScript origins.</p><p id="origin"></p></details>
 </section>
 <div id="queue-view" hidden>
