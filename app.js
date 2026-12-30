@@ -177,7 +177,30 @@ function attempt(action) {
   };
 }
 
+function updateTokenClock() {
+  if (!channel || !accessToken) {
+    ui.tokenTimeLeft.textContent = 'Connect YouTube to see the time remaining.';
+    return;
+  }
+  const seconds = Math.max(0, Math.ceil((tokenExpiry - Date.now()) / 1000));
+  if (seconds === 0) {
+    ui.tokenTimeLeft.textContent = 'YouTube access expired. Reconnect to continue.';
+    return;
+  }
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  ui.tokenTimeLeft.textContent = 'YouTube access expires in '
+    + (hours ? hours + 'h ' : '') + minutes + 'm ' + (seconds % 60) + 's.';
+}
+
+setInterval(() => {
+  if (!document.hidden && !ui['settings-view'].hidden) updateTokenClock();
+}, 1000);
+document.querySelector('[data-view="settings-view"]').addEventListener('click', updateTokenClock);
+document.addEventListener('visibilitychange', updateTokenClock);
+
 function render() {
+  updateTokenClock();
   ui.count.textContent = clips.filter(clip => clip.videoId).length + ' / ' + clips.length + ' uploaded';
   ui.start.disabled = running || !channel || !clips.some(clip => !clip.videoId);
   ui.pause.disabled = !running || paused;
