@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Shorts Queue</title>
-<link rel="stylesheet" href="style.css?v=29">
+<link rel="stylesheet" href="style.css?v=32">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=31" type="module"></script>
+<script src="app.js?v=32" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -193,16 +193,21 @@
 </div>
 </section>
 <div id="videoPreview" class="video-preview"></div>
+<div class="actions">
+<button id="videoPlayYouTube" type="button" hidden>Load YouTube player</button>
+<button id="videoPlayOriginal" type="button" hidden>Play original file</button>
+<button id="videoChoosePreview" type="button">Choose preview file</button>
+<input id="videoPreviewFile" type="file" accept="video/*,.mkv" hidden>
+<a id="videoWatch" target="_blank" rel="noopener">Watch on YouTube</a>
+<a id="videoEdit" target="_blank" rel="noopener">Open in YouTube Studio</a>
+</div>
+<p id="videoPreviewStatus" class="muted" role="status"></p>
 <div class="stats">
 <div><span>Lifetime views</span><strong id="videoViews"></strong></div>
 <div><span>Likes</span><strong id="videoLikes"></strong></div>
 <div><span>Comments</span><strong id="videoComments"></strong></div>
 </div>
 <div id="videoDescriptionBlock" hidden><h2>Description</h2><p id="videoDescription"></p></div>
-<div class="actions">
-<a id="videoWatch" target="_blank" rel="noopener">Watch on YouTube</a>
-<a id="videoEdit" target="_blank" rel="noopener">Edit in YouTube Studio</a>
-</div>
 </div>
 </section>
 <section id="analytics-view" hidden aria-labelledby="analytics-title">
@@ -237,6 +242,11 @@
 </div>
 </main>
 </div>
+<dialog id="queuePreviewDialog" aria-labelledby="queuePreviewTitle">
+<div class="bar"><h2 id="queuePreviewTitle">Clip preview</h2><form method="dialog"><button type="submit">Close</button></form></div>
+<div id="queuePreviewPlayer" class="video-preview"></div>
+<p id="queuePreviewStatus" class="muted" role="status"></p>
+</dialog>
 </body>
 </html>
 

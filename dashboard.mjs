@@ -90,6 +90,35 @@ function element(tag, content) {
   return node;
 }
 
+export function localVideoPreview(container, status) {
+  let source;
+  function clear() {
+    container.replaceChildren();
+    if (source) URL.revokeObjectURL(source);
+    source = undefined;
+    status.textContent = '';
+  }
+  return {
+    clear,
+    show(file) {
+      clear();
+      const player = element('video');
+      player.controls = true;
+      player.playsInline = true;
+      player.preload = 'metadata';
+      player.setAttribute('aria-label', file.name);
+      source = URL.createObjectURL(file);
+      const currentSource = source;
+      player.addEventListener('error', () => {
+        if (source === currentSource) status.textContent = 'This browser couldn’t play the selected file.';
+      });
+      player.src = source;
+      container.append(player);
+      status.textContent = 'Original file: ' + file.name;
+    },
+  };
+}
+
 const videoIdPattern = /^[\w-]{11}$/;
 const videoPageHash = id => '#video/' + encodeURIComponent(id);
 
@@ -146,7 +175,7 @@ function videoId(input) {
   throw new Error('Enter a YouTube video ID, watch link, or Shorts link.');
 }
 
-export function dashboard(ui, { request, currentClips, currentChannel, uploadState, authorizeVideoEditing }) {
+export function dashboard(ui, { request, currentClips, currentChannel, uploadState, authorizeVideoEditing, originalVideoFile }) {
   let month = dateKey(Date.now()).slice(0, 7);
   let selectedDay = dateKey(Date.now());
   let activeView;
@@ -191,6 +220,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   let analyticsRequest;
   let activeVideoId;
   let videoRequest;
+  const originalPreview = localVideoPreview(ui.videoPreview, ui.videoPreviewStatus);
   const retention = videoRetention(ui, request);
   const tabs = document.querySelectorAll('[data-view]');
   const viewsByRoute = new Map(Array.from(tabs, tab => [
@@ -321,7 +351,10 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     if (ui['video-view'].hidden) return;
     const id = activeVideoId;
     const channel = currentChannel();
-    if (videoRequest && videoRequest.id === id && videoRequest.channel === channel) return;
+    if (videoRequest && videoRequest.id === id && videoRequest.channel === channel) {
+      ui.videoPlayOriginal.hidden = !originalVideoFile(id);
+      return;
+    }
     const job = { id, channel };
     videoRequest = job;
     retention.reset();
@@ -330,7 +363,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     ui.videoDetails.hidden = ui.videoConnect.hidden = ui.videoRetry.hidden = true;
     ui.videoEditor.hidden = true;
     ui.videoEditStatus.textContent = '';
-    ui.videoPreview.replaceChildren();
+    originalPreview.clear();
     if (!videoIdPattern.test(id)) {
       ui.videoStatus.textContent = 'This link doesn’t contain a valid YouTube video ID.';
       return;
@@ -383,24 +416,29 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
         ui.videoEditVisibility.onchange();
       }
       const watchable = ['public', 'unlisted'].includes(status.privacyStatus);
+      const embeddable = watchable && status.embeddable;
       ui.videoWatch.hidden = !watchable;
       ui.videoWatch.href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(id);
+      ui.videoPlayYouTube.hidden = !embeddable;
+      ui.videoPlayOriginal.hidden = !originalVideoFile(id);
+      if (!embeddable) {
+        ui.videoPreviewStatus.textContent = watchable
+          ? 'This video can be watched on YouTube or previewed from its original file.'
+          : 'Preview the original file here, or open the video in YouTube Studio.';
+      }
       const image = safeThumbnail(video);
       if (image) ui.videoPreview.append(image);
-      if (watchable && status.embeddable) {
-        const play = element('button', 'Load YouTube player');
-        play.type = 'button';
-        play.onclick = () => {
-          const player = element('iframe');
-          player.src = 'https://www.youtube.com/embed/' + encodeURIComponent(id);
-          player.title = snippet.title;
-          player.allowFullscreen = true;
-          player.referrerPolicy = 'strict-origin-when-cross-origin';
-          ui.videoPreview.replaceChildren(player);
-          player.focus();
-        };
-        ui.videoPreview.append(play);
-      }
+      ui.videoPlayYouTube.onclick = () => {
+        if (!isCurrent() || !embeddable) return;
+        originalPreview.clear();
+        const player = element('iframe');
+        player.src = 'https://www.youtube.com/embed/' + encodeURIComponent(id);
+        player.title = snippet.title;
+        player.allowFullscreen = true;
+        player.referrerPolicy = 'strict-origin-when-cross-origin';
+        ui.videoPreview.append(player);
+        player.focus();
+      };
       ui.videoDetails.hidden = false;
       ui.videoStatus.textContent = '';
       retention.show(video, channel, isCurrent);
@@ -410,6 +448,17 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       ui.videoRetry.hidden = false;
     }
   }
+
+  ui.videoPlayOriginal.onclick = () => {
+    const file = originalVideoFile(activeVideoId);
+    if (file) originalPreview.show(file);
+  };
+  ui.videoChoosePreview.onclick = () => ui.videoPreviewFile.click();
+  ui.videoPreviewFile.onchange = () => {
+    const [file] = ui.videoPreviewFile.files;
+    ui.videoPreviewFile.value = '';
+    if (file && !ui.videoDetails.hidden && !ui['video-view'].hidden) originalPreview.show(file);
+  };
 
   ui.videoAuthorizeEdit.onclick = async () => {
     const id = activeVideoId;
@@ -1079,7 +1128,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     if (wasVideo && !isVideo) {
       videoRequest = null;
       retention.reset();
-      ui.videoPreview.replaceChildren();
+      originalPreview.clear();
       document.title = 'Shorts Queue';
     }
     closeMore();

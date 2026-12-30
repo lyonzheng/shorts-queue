@@ -1,8 +1,10 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=31';
+import { dashboard, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=32';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, fileDate } from './queue.mjs?v=19';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
+const queuePreview = localVideoPreview(ui.queuePreviewPlayer, ui.queuePreviewStatus);
+ui.queuePreviewDialog.addEventListener('close', queuePreview.clear);
 const fileMap = new Map();
 const selectedClips = new Set();
 let completed = {};
@@ -71,6 +73,10 @@ const { render: renderDashboard, afterConnect: showConnectedView } = dashboard(u
   currentClips: () => clips,
   currentChannel: () => channel,
   uploadState: () => ({ running, paused, activeClip }),
+  originalVideoFile: id => {
+    const key = clips.find(clip => clip.videoId === id)?.key || Object.keys(completed).find(key => completed[key] === id);
+    return fileMap.get(key);
+  },
   authorizeVideoEditing: async () => {
     if (running || connecting) throw new Error('Wait for the current activity to finish, then try again.');
     await connect(false, true);
@@ -389,6 +395,19 @@ function render() {
       }
     }
     const actions = row.insertCell();
+    const original = fileMap.get(clip.key);
+    if (original) {
+      const preview = document.createElement('button');
+      preview.type = 'button';
+      preview.textContent = 'Preview';
+      preview.setAttribute('aria-label', 'Preview ' + clip.title);
+      preview.onclick = () => {
+        ui.queuePreviewTitle.textContent = clip.title || clip.name;
+        queuePreview.show(original);
+        ui.queuePreviewDialog.showModal();
+      };
+      actions.append(preview);
+    }
     if (clip.videoId) {
       const remove = document.createElement('button');
       remove.type = 'button';
