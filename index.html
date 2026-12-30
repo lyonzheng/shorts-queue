@@ -6,7 +6,7 @@
 <title>Shorts Queue</title>
 <link rel="stylesheet" href="style.css">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=12" type="module"></script>
+<script src="app.js?v=13" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> Shorts Queue</div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -61,7 +61,7 @@
 </div>
 <section id="settings-view" hidden aria-labelledby="account-title">
 <h2 id="account-title">YouTube account</h2>
-<form id="account"><label>Google OAuth client ID<input id="client" required placeholder="…apps.googleusercontent.com"></label><button id="connectAccount">Connect YouTube</button><button id="switchAccount" type="button" hidden>Switch account</button><button id="disconnectAccount" type="button" hidden>Disconnect</button></form>
+<form id="account"><label>Google OAuth client ID<input id="client" required value="998555847727-7t5m2qg7bj9l1ps0rmafg5v2sac25rca.apps.googleusercontent.com" placeholder="…apps.googleusercontent.com"></label><button id="connectAccount">Connect YouTube</button><button id="switchAccount" type="button" hidden>Switch account</button><button id="disconnectAccount" type="button" hidden>Disconnect</button></form>
 <label>Google account email for reconnecting (optional)<input id="loginHint" form="account" type="email" autocomplete="email"></label>
 <label class="analytics-access"><input id="analyticsAccess" type="checkbox" checked> Connect with YouTube Analytics access</label>
 <label class="analytics-access"><input id="deviceSync" type="checkbox"> Share read-only queue progress across devices with Google Drive</label>

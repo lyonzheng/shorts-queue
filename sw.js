@@ -1,5 +1,5 @@
-const cacheName = 'shorts-queue-shell-v12';
-const assets = ['index.html', 'style.css', 'app.js?v=12', 'queue.mjs', 'dashboard.mjs', 'sync.mjs']
+const cacheName = 'shorts-queue-shell-v13';
+const assets = ['index.html', 'style.css', 'app.js?v=13', 'queue.mjs', 'dashboard.mjs', 'sync.mjs']
   .map(path => new URL(path, self.registration.scope).href);
 
 self.addEventListener('install', event => {

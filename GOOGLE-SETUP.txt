@@ -52,7 +52,7 @@ Google Drive API (optional read-only queue previews across devices)
 https://console.cloud.google.com/apis/library/drive.googleapis.com?project=youtube-project-519219
 
 Connect Shorts Queue
-Open Settings in the live app, paste the public Client ID above, and select
+Open Settings in the live app. The public Client ID above is prefilled unless you saved another one. Select
 Connect YouTube. Check the displayed channel before uploading. Analytics is
 selected by default. Enable device sync only if you want it.
 

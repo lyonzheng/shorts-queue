@@ -723,7 +723,7 @@ ui.pause.onclick = () => {
 };
 
 try {
-  ui.client.value = localStorage.getItem('shorts-client-id') || '';
+  ui.client.value = localStorage.getItem('shorts-client-id') || ui.client.defaultValue;
   ui.analyticsAccess.checked = localStorage.getItem('shorts-analytics-access') !== 'off';
   ui.analyticsAccess.onchange = () => {
     localStorage.setItem('shorts-analytics-access', ui.analyticsAccess.checked ? 'on' : 'off');
