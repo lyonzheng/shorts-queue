@@ -1,9 +1,10 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
 import { dashboard, releaseAt, videoPageLink } from './dashboard.mjs?v=18';
-import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, reorderPending, fileDate } from './queue.mjs';
+import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, fileDate } from './queue.mjs?v=19';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
 const fileMap = new Map();
+const selectedClips = new Set();
 let completed = {};
 const database = indexedDB.open('shorts-queue', 1);
 database.onupgradeneeded = () => database.result.createObjectStore('workspace');
@@ -73,11 +74,45 @@ async function storage(mode, operation) {
 }
 
 const load = () => storage('readonly', store => store.get('queue'));
-async function save() {
-  await storage('readwrite', store => store.put({ clips, completed }, 'queue'));
+async function save(nextClips = clips, nextCompleted = completed) {
+  await storage('readwrite', store => store.put({ clips: nextClips, completed: nextCompleted }, 'queue'));
+  clips = nextClips;
+  completed = nextCompleted;
   if (queueEvents) queueEvents.postMessage('changed');
   else localStorage.setItem(queueEventKey, crypto.randomUUID());
   deviceSync.schedule();
+}
+
+function renderQueueSelection(pending = clips.filter(canReorder)) {
+  const count = selectedClips.size;
+  ui.selectionCount.textContent = count + ' selected';
+  ui.selectAllClips.checked = clips.length > 0 && count === clips.length;
+  ui.selectAllClips.indeterminate = count > 0 && count < clips.length;
+  ui.selectAllClips.disabled = ui.deleteAllClips.disabled = running || !clips.length;
+  ui.deleteSelectedClips.disabled = running || !count;
+  ui.moveSelectedUp.disabled = running || !canMovePending(pending, selectedClips, -1);
+  ui.moveSelectedDown.disabled = running || !canMovePending(pending, selectedClips, 1);
+}
+
+async function moveClips(keys, direction) {
+  const order = movePending(clips, keys, direction);
+  if (order === clips) return;
+  await save(order);
+  message('Upload order saved.');
+}
+
+async function deleteClips(entries) {
+  if (!entries.length) return;
+  const keys = new Set(entries.map(clip => clip.key));
+  const nextCompleted = { ...completed };
+  for (const clip of entries) {
+    if (clip.videoId) nextCompleted[clip.key] = clip.videoId;
+  }
+  await save(clips.filter(clip => !keys.has(clip.key)), nextCompleted);
+  for (const key of keys) {
+    selectedClips.delete(key);
+    fileMap.delete(key);
+  }
 }
 
 function requestQueueRefresh() {
@@ -222,11 +257,29 @@ function render() {
   }
   const pending = clips.filter(canReorder);
   ui.sortQueue.disabled = ui.reverseQueue.disabled = running || pending.length < 2;
+  const queueKeys = new Set(clips.map(clip => clip.key));
+  for (const key of selectedClips) {
+    if (!queueKeys.has(key)) selectedClips.delete(key);
+  }
+  renderQueueSelection(pending);
   ui.queue.replaceChildren();
   for (const clip of clips) {
     const row = ui.queue.insertRow();
     row.setAttribute('role', 'row');
-    row.insertCell().textContent = clip.path;
+    const selection = document.createElement('input');
+    selection.type = 'checkbox';
+    selection.setAttribute('aria-label', 'Select ' + clip.path);
+    selection.checked = selectedClips.has(clip.key);
+    selection.disabled = running;
+    selection.onchange = () => {
+      if (selection.checked) selectedClips.add(clip.key);
+      else selectedClips.delete(clip.key);
+      renderQueueSelection();
+    };
+    const clipLabel = document.createElement('label');
+    clipLabel.className = 'queue-clip';
+    clipLabel.append(selection, clip.path);
+    row.insertCell().append(clipLabel);
     const date = clip.date || { at: JSON.parse(clip.key)[2], source: 'Modified' };
     row.insertCell().textContent = Number.isFinite(date.at)
       ? new Date(date.at).toLocaleString() + ' (' + date.source + ')' : 'Unavailable';
@@ -266,26 +319,15 @@ function render() {
         button.textContent = label;
         button.setAttribute('aria-label', label + ': ' + clip.path);
         button.disabled = running || !pending[position + direction];
-        button.onclick = attempt(() => exclusive(async () => {
-          const order = clips.filter(canReorder);
-          const index = order.findIndex(item => item.key === clip.key);
-          if (index < 0 || !order[index + direction]) return;
-          const target = order[index + direction];
-          const source = order[index];
-          const a = clips.indexOf(source);
-          const b = clips.indexOf(target);
-          [clips[a], clips[b]] = [clips[b], clips[a]];
-          await save();
-        }));
+        button.onclick = attempt(() => exclusive(() => moveClips(new Set([clip.key]), direction)));
         actions.append(button);
       }
       const remove = document.createElement('button');
       remove.textContent = 'Remove';
       remove.disabled = running;
-      remove.onclick = attempt(() => exclusive(async () => {
-        clips = clips.filter(item => item.key !== clip.key || item.session || item.videoId);
-        await save();
-      }));
+      remove.onclick = attempt(() => exclusive(() => deleteClips(
+        clips.filter(item => item.key === clip.key && canReorder(item))
+      )));
       actions.append(remove);
     }
     ['Clip', 'File date', 'Title', 'Release', 'Status', 'Actions'].forEach((label, index) => {
@@ -683,6 +725,36 @@ ui.dashboardConnect.onclick = attempt(async () => {
   if (ui.client.value.trim().endsWith('.apps.googleusercontent.com')) return connect();
   document.querySelector('[data-view="settings-view"]').click();
 });
+ui.selectAllClips.onchange = () => {
+  const checked = ui.selectAllClips.checked;
+  selectedClips.clear();
+  if (checked) clips.forEach(clip => selectedClips.add(clip.key));
+  for (const checkbox of ui.queue.querySelectorAll('input[type="checkbox"]')) checkbox.checked = checked;
+  renderQueueSelection();
+};
+for (const [button, direction] of [[ui.moveSelectedUp, -1], [ui.moveSelectedDown, 1]]) {
+  button.onclick = attempt(() => {
+    const keys = new Set(selectedClips);
+    return exclusive(() => moveClips(keys, direction));
+  });
+}
+for (const button of [ui.deleteSelectedClips, ui.deleteAllClips]) {
+  button.onclick = attempt(() => {
+    const all = button === ui.deleteAllClips;
+    const keys = new Set(selectedClips);
+    return exclusive(async () => {
+      const entries = all ? clips : clips.filter(clip => keys.has(clip.key));
+      if (!entries.length) return;
+      const count = entries.length === 1 ? '1 entry' : entries.length + ' entries';
+      const target = all && entries.length > 1 ? 'all ' + count : count;
+      const progress = entries.some(clip => clip.session && !clip.videoId)
+        ? ' Saved progress for started uploads will be lost.' : '';
+      if (!confirm('Delete ' + target + ' from this upload queue? Your source files and YouTube videos will stay.' + progress)) return;
+      await deleteClips(entries);
+      message('Deleted ' + count + ' from the upload queue.');
+    });
+  });
+}
 ui.sortQueue.onclick = attempt(() => exclusive(async () => {
   const mode = ui.queueOrder.value;
   const date = clip => clip.date?.at ?? JSON.parse(clip.key)[2] ?? 0;
@@ -715,13 +787,7 @@ ui.apply.onclick = attempt(() => exclusive(async () => {
   await save();
   message('Settings applied to ' + editable.length + ' unstarted clip(s).');
 }));
-ui.prune.onclick = attempt(() => exclusive(async () => {
-  for (const clip of clips) {
-    if (clip.videoId) completed[clip.key] = clip.videoId;
-  }
-  clips = clips.filter(clip => !clip.videoId);
-  await save();
-}));
+ui.prune.onclick = attempt(() => exclusive(() => deleteClips(clips.filter(clip => clip.videoId))));
 ui.start.onclick = attempt(runQueue);
 ui.pause.onclick = () => {
   paused = true;

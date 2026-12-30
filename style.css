@@ -24,6 +24,10 @@ button:disabled{opacity:.5;cursor:default}
 table{border-collapse:collapse;width:100%;min-width:680px;text-align:left}
 th,td{border-bottom:1px solid #383e49;padding:10px;overflow-wrap:anywhere}
 td:nth-child(2){min-width:210px}
+.queue-selection{align-items:center;margin:12px 0}
+.queue-clip,.queue-selection label{display:flex;align-items:center;gap:8px}
+.queue-clip{font-size:inherit}
+.queue-clip input,.queue-selection input{flex:none;width:18px;height:18px;margin:0;accent-color:#a5e4cd}
 a{color:#a5e4cd}
 .video-row-link{display:inline-flex;align-items:center;gap:10px;max-width:100%}
 .video-row-thumbnail{width:84px;height:48px;flex:none;object-fit:cover;background:#111316;border-radius:5px}

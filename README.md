@@ -55,6 +55,8 @@ Channel data loads when requested and stays in memory. The calendar can display 
 
 Use **Move up**, **Move down**, **Sort pending uploads**, or **Reverse pending order** in the queue. Sort by embedded video creation date for supported MP4 and MOV files. Where it is missing, the browser supplies the file modification date. Re-select older queue items to read embedded dates for them. Started and completed entries keep their positions, and existing release dates stay with each clip. To assign new titles and release slots in the new order, review your batch settings and select **Apply to queue**.
 
+Use the queue checkboxes to move selected unstarted clips up or down together. **Delete selected** removes the checked entries, and **Delete all** clears the entire queue after confirmation. Deleting queue entries leaves your source files and uploaded YouTube videos in place. It discards saved progress for any started entries you delete.
+
 After a successful connection, the dashboard remembers the selected channel and offers a one-click reconnect. You can enter a Google account email in Settings as an optional account hint. Use **Switch account** to show the account picker again. Shorts Queue verifies the returned channel ID before reconnecting and stores the current access token in this browser profile for reuse until it expires. Reloading reuses an unexpired token and verifies the channel. Google requires a user action to obtain a fresh token after expiry and may show a consent prompt.
 
 ## Tab and device sync

@@ -25,6 +25,29 @@ export function metadataFor(clip) {
 
 export const canReorder = clip => !clip.videoId && !clip.session;
 
+export function canMovePending(pending, selected, direction) {
+  return pending.some((clip, index) => {
+    const neighbor = pending[index + direction];
+    return selected.has(clip.key) && neighbor && !selected.has(neighbor.key);
+  });
+}
+
+export function movePending(clips, selected, direction) {
+  const pending = clips.filter(canReorder);
+  if (!canMovePending(pending, selected, direction)) return clips;
+
+  // Visit each selected clip once, starting at the end it is moving toward.
+  const first = direction < 0 ? 1 : pending.length - 2;
+  for (let index = first; index >= 0 && index < pending.length; index -= direction) {
+    const neighbor = index + direction;
+    if (selected.has(pending[index].key) && !selected.has(pending[neighbor].key)) {
+      [pending[index], pending[neighbor]] = [pending[neighbor], pending[index]];
+    }
+  }
+  let index = 0;
+  return clips.map(clip => canReorder(clip) ? pending[index++] : clip);
+}
+
 export function reorderPending(clips, compare) {
   const pending = clips.filter(canReorder).sort(compare);
   let index = 0;
