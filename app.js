@@ -15,6 +15,9 @@ let clips = [];
 let channel;
 let accessToken;
 let tokenExpiry = 0;
+let expiryTimer;
+let lastYouTubeRequest = 0;
+let checkingConnection = false;
 let running = false;
 let paused = false;
 let activeClip;
@@ -312,30 +315,59 @@ async function importFiles(files) {
   });
 }
 
+function expireConnection() {
+  clearTimeout(expiryTimer);
+  accessToken = null;
+  channel = null;
+  ui.channel.textContent = 'YouTube access expired. Reconnect to the same channel.';
+  render();
+  ui.dashboardStatus.textContent = 'YouTube access expired. Use Reconnect to restore your session.';
+}
+
 function checkToken() {
-  if (!accessToken || Date.now() >= tokenExpiry) throw new Error('Reconnect YouTube to refresh access, then start the queue again.');
+  if (accessToken && Date.now() >= tokenExpiry) expireConnection();
+  if (!accessToken) throw new Error('Reconnect YouTube to refresh access, then start the queue again.');
 }
 
-function googleFetch(url, options = {}) {
+async function googleFetch(url, options = {}) {
   checkToken();
-  return fetch(url, {
+  const token = accessToken;
+  const host = new URL(url).hostname;
+  const isDrive = new URL(url).pathname.includes('/drive/');
+  const response = await fetch(url, {
     ...options,
-    headers: { ...options.headers, Authorization: 'Bearer ' + accessToken },
+    headers: { ...options.headers, Authorization: 'Bearer ' + token },
   });
+  if (accessToken === token && !isDrive) {
+    if (response.status === 401) expireConnection();
+    if (response.ok && host === 'www.googleapis.com') lastYouTubeRequest = Date.now();
+  }
+  return response;
 }
 
+async function checkConnectionOnReturn() {
+  if (!accessToken || !channel || connecting || running || checkingConnection || document.hidden) return;
+  if (Date.now() >= tokenExpiry) return expireConnection();
+  if (Date.now() - lastYouTubeRequest < 5 * 60 * 1000) return;
+  checkingConnection = true;
+  try {
+    await googleFetch('https://www.googleapis.com/youtube/v3/channels?part=id&mine=true');
+  } catch {
+    // Temporary network failures leave the current connection available for a retry.
+  } finally {
+    checkingConnection = false;
+  }
+}
+
+window.addEventListener('focus', checkConnectionOnReturn);
+document.addEventListener('visibilitychange', checkConnectionOnReturn);
 async function responseError(response) {
   const body = await response.json().catch(() => ({}));
   const reason = body.error?.errors?.[0]?.reason;
   if (reason === 'uploadLimitExceeded' || reason === 'quotaExceeded' || reason === 'dailyLimitExceeded') {
     return new Error('YouTube’s upload limit was reached. Keep the queue and try again after the limit resets.');
   }
-  if (response.status === 401) {
-    accessToken = null;
-    channel = null;
-    ui.channel.textContent = 'Access expired. Reconnect YouTube.';
-    return new Error('Google access expired. Reconnect YouTube and start the queue again.');
-  }
+  if (response.status === 401) return new Error('Google rejected this request. Reconnect if the error persists.');
   return new Error(body.error?.message || 'YouTube returned HTTP ' + response.status + '. Start again to retry.');
 }
 
@@ -357,6 +389,7 @@ async function connect(switching = false) {
   const returning = !switching && remembered && remembered.clientId === clientId;
   const hint = ui.loginHint.value.trim();
   connecting = true;
+  clearTimeout(expiryTimer);
   channel = null;
   accessToken = null;
   ui.channel.textContent = 'Connecting…';
@@ -379,7 +412,9 @@ async function connect(switching = false) {
       throw new Error('Allow all requested YouTube permissions to connect.');
     }
     accessToken = token.access_token;
-    tokenExpiry = Date.now() + Number(token.expires_in) * 1000 - 15000;
+    const ttl = Number(token.expires_in) * 1000;
+    if (!Number.isFinite(ttl) || ttl <= 0) throw new Error('Google did not return a valid access-token lifetime.');
+    tokenExpiry = Date.now() + ttl;
     const response = await googleFetch('https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails,statistics&mine=true&maxResults=50');
     if (!response.ok) throw await responseError(response);
     const data = await response.json();
@@ -393,6 +428,7 @@ async function connect(switching = false) {
     remembered = { id: channel.id, title: channel.title, clientId, hint: ui.loginHint.value.trim(), analytics, driveSync: syncEnabled };
     localStorage.setItem('shorts-client-id', clientId);
     localStorage.setItem('shorts-last-channel', JSON.stringify(remembered));
+    expiryTimer = setTimeout(expireConnection, Math.max(0, tokenExpiry - Date.now()));
     deviceSync.schedule();
     ui.channel.textContent = 'Connected to ' + channel.title + ' (' + channel.id + ')';
     document.querySelector('[data-view="dashboard-view"]').click();
