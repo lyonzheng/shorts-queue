@@ -22,7 +22,7 @@ See [GOOGLE-SETUP.txt](GOOGLE-SETUP.txt) for the public Client ID and project-sp
 ## Queue and recovery
 
 - Import a folder or select multiple files. Clips sort by filename in numeric order. Use **Apply to queue** to bulk edit unstarted clips, then review titles, audience, and release times.
-- **Start uploads** shows how many clips are ready and how many need attention. You can upload the ready clips while leaving the others in the queue.
+- Check the clips you want to upload, then choose **Start uploads**. The confirmation shows how many checked clips are ready and how many need attention.
 - Browse and edit the saved queue offline after the app has cached successfully. Sign-in and uploading require internet. Opening the HTML directly from disk is unsupported.
 - Keep the tab open while transferring files. **Pause after current chunk** stops at a request boundary. After a refresh or browser restart, reconnect and select the original files through the same picker and folder. File names, sizes, and modification timestamps identify the saved entries. The app keeps a local record of completed entries after you clear them from view.
 - If the connection drops or Google access expires, reconnect as needed and start again. The app checks the existing YouTube upload session before sending more bytes. If the session expires after a final chunk might have been accepted, check YouTube Studio for the clip. The app blocks automatic restart for that entry to avoid a duplicate.

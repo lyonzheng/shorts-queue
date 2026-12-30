@@ -851,12 +851,17 @@ async function runQueue() {
   if (loadingFolder) throw new Error('Wait for the batch folder to finish loading, then start uploads.');
   if (connecting) throw new Error('Wait for YouTube to finish connecting, then start uploads.');
   if (!channel) throw new Error('Connect YouTube in Settings, then start uploads.');
+  const selection = new Set(selectedClips);
+  if (!selection.size) {
+    message('Check the clips you want to upload, then select Start uploads.');
+    return;
+  }
   checkToken();
   await exclusive(async () => {
     checkToken();
-    const pending = clips.filter(clip => !clip.videoId);
+    const pending = clips.filter(clip => selection.has(clip.key) && !clip.videoId);
     if (!pending.length) {
-      message('No pending clips. Choose a folder or select videos to upload.');
+      message('No selected clips are pending. Check clips that still need to upload.');
       return;
     }
     const ready = [];
@@ -870,8 +875,8 @@ async function runQueue() {
       }
     }
     if (!ready.length) throw new Error(blocked[0]);
-    const remaining = blocked.length ? ' ' + blocked.length + ' blocked clip(s) will stay in the queue.' : '';
-    if (!confirm('Upload ' + ready.length + ' clip(s) to ' + channel.title + '? Review the release column before confirming.' + remaining)) return;
+    const remaining = blocked.length ? ' ' + blocked.length + ' checked clip(s) need attention and will stay in the queue.' : '';
+    if (!confirm('Upload ' + ready.length + ' checked clip(s) to ' + channel.title + '? Review the release column before confirming.' + remaining)) return;
     running = true;
     paused = false;
     render();
@@ -892,7 +897,7 @@ async function runQueue() {
       }
       if (paused) message('Queue paused. Start uploads to resume.');
       else if (blocked.length) message('Uploaded ' + ready.length + ' clip(s).' + remaining + ' ' + blocked[0]);
-      else message('All queued clips have been uploaded.');
+      else message('Uploaded ' + ready.length + ' selected clip(s).');
     } finally {
       activeClip = null;
       running = false;
