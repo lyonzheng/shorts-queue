@@ -1,4 +1,4 @@
-import { durationSeconds, formatDuration, videoRetention } from './video-retention.mjs?v=16';
+import { durationSeconds, formatDuration, videoRetention } from './video-retention.mjs?v=17';
 
 const eastern = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -72,8 +72,11 @@ export function videoPageLink(id, title, video) {
 
 function tableRow(body, values) {
   const row = body.insertRow();
-  for (const value of values) {
+  row.setAttribute('role', 'row');
+  for (const [index, value] of values.entries()) {
     const cell = row.insertCell();
+    cell.dataset.label = body.closest('table').tHead.rows[0].cells[index].textContent;
+    cell.setAttribute('role', 'cell');
     if (value instanceof Node) cell.append(value);
     else cell.textContent = value;
   }
@@ -95,6 +98,30 @@ function videoId(input) {
 
 export function dashboard(ui, { request, currentClips, currentChannel, uploadState }) {
   let month = dateKey(Date.now()).slice(0, 7);
+  let selectedDay = dateKey(Date.now());
+  let activeView;
+  const mobileViewport = matchMedia('(max-width: 640px)');
+  const moreButton = ui.mobileMore;
+  const nav = moreButton.closest('nav');
+  function closeMore() {
+    moreButton.setAttribute('aria-expanded', 'false');
+    nav.classList.remove('more-open');
+  }
+  moreButton.onclick = () => {
+    const open = !nav.classList.contains('more-open');
+    nav.classList.toggle('more-open', open);
+    moreButton.setAttribute('aria-expanded', String(open));
+  };
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && nav.classList.contains('more-open')) {
+      closeMore();
+      moreButton.focus();
+    }
+  });
+  document.addEventListener('click', event => {
+    if (!nav.contains(event.target)) closeMore();
+  });
+  mobileViewport.addEventListener('change', closeMore);
   let channelKey;
   let videos = new Map();
   let nextContent;
@@ -152,11 +179,46 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       : 'Showing local queue dates. Refresh Content to include YouTube’s current schedule.';
     ui.calendarGrid.replaceChildren(...['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => element('strong', day)));
     const first = new Date(month + '-01T12:00:00Z');
+    if (!selectedDay.startsWith(month)) selectedDay = month + '-01';
+    function renderAgenda() {
+      const heading = element('h3', new Date(selectedDay + 'T12:00:00Z').toLocaleDateString(undefined, {
+        weekday: 'short', month: 'long', day: 'numeric', timeZone: 'UTC',
+      }));
+      const list = element('ul');
+      list.className = 'dashboard-list';
+      const items = entries.get(selectedDay) || [];
+      for (const item of [...items].sort((a, b) => a.at.localeCompare(b.at))) {
+        const row = element('li');
+        row.append(item.id ? videoPageLink(item.id, item.title) : element('span', item.title));
+        row.append(element('small', easternClock(item.at).slice(11) + ' · ' + item.state));
+        list.append(row);
+      }
+      ui.calendarAgenda.replaceChildren(heading, items.length ? list : element('p', 'No releases on this date.'));
+    }
     for (let offset = 0; offset < first.getUTCDay(); offset++) ui.calendarGrid.append(element('span'));
     for (const day = new Date(first); day.toISOString().startsWith(month); day.setUTCDate(day.getUTCDate() + 1)) {
       const cell = element('div');
       cell.className = 'day';
+      const key = day.toISOString().slice(0, 10);
       cell.append(element('strong', day.getUTCDate()));
+      const mobileDay = element('button', String(day.getUTCDate()));
+      mobileDay.className = 'mobile-only calendar-day';
+      mobileDay.type = 'button';
+      const count = entries.get(key)?.length || 0;
+      mobileDay.setAttribute('aria-label', key + ', ' + count + ' release(s)');
+      mobileDay.setAttribute('aria-pressed', String(key === selectedDay));
+      if (count) {
+        mobileDay.classList.add('has-releases');
+        mobileDay.append(element('small', String(count)));
+      }
+      mobileDay.onclick = () => {
+        selectedDay = key;
+        for (const button of ui.calendarGrid.querySelectorAll('.calendar-day')) {
+          button.setAttribute('aria-pressed', String(button === mobileDay));
+        }
+        renderAgenda();
+      };
+      cell.append(mobileDay);
       const list = element('ul');
       for (const item of (entries.get(day.toISOString().slice(0, 10)) || []).sort((a, b) => a.at.localeCompare(b.at))) {
         const row = element('li');
@@ -167,6 +229,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       if (list.children.length) cell.append(list);
       ui.calendarGrid.append(cell);
     }
+    renderAgenda();
   }
 
   function changeMonth(delta) {
@@ -515,6 +578,10 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   function renderBatch() {
     const clips = currentClips();
     const { running, paused, activeClip } = uploadState();
+    ui.mobileTransfer.hidden = !running;
+    ui.mobileTransferText.textContent = (paused ? 'Pausing' : 'Uploading') + ' · ' + clips.filter(clip => clip.videoId).length + '/' + clips.length;
+    ui.mobileTransferProgress.max = Math.max(1, clips.length);
+    ui.mobileTransferProgress.value = clips.filter(clip => clip.videoId).length;
     ui.dashboardPause.hidden = !running;
     ui.dashboardPause.disabled = paused;
     ui.dashboardResume.hidden = running || !paused || !currentChannel() || !clips.some(clip => !clip.videoId);
@@ -673,6 +740,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   function renderOverview() {
     const channel = currentChannel();
     ui.railChannel.textContent = channel?.title || 'YouTube channel';
+    ui.mobileChannel.textContent = channel?.title || 'Not connected';
     ui.dashboardConnect.hidden = Boolean(channel);
     renderUpcoming();
     renderBatch();
@@ -699,9 +767,13 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       ui.videoPreview.replaceChildren();
       document.title = 'Shorts Queue';
     }
+    closeMore();
+    if (activeView !== view && mobileViewport.matches) window.scrollTo(0, 0);
+    activeView = view;
+    moreButton.classList.toggle('selected', Boolean([...tabs].find(tab => tab.dataset.view === view && tab.hasAttribute('data-mobile-more'))));
     for (const tab of tabs) {
       const selected = tab.dataset.view === view;
-      if (selected) tab.setAttribute('aria-current', 'page');
+      if (selected || (isVideo && tab.dataset.view === 'content-view')) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
       ui[tab.dataset.view].hidden = !selected;
     }
@@ -746,7 +818,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   };
   ui.prevMonth.onclick = () => changeMonth(-1);
   ui.nextMonth.onclick = () => changeMonth(1);
-  ui.todayMonth.onclick = () => { month = dateKey(Date.now()).slice(0, 7); renderCalendar(); };
+  ui.todayMonth.onclick = () => { selectedDay = dateKey(Date.now()); month = selectedDay.slice(0, 7); renderCalendar(); };
   ui.contentSearch.oninput = ui.contentFilter.onchange = renderContent;
   ui.loadContent.onclick = () => loadHistory(true);
   ui.moreContent.onclick = () => loadHistory();
@@ -782,7 +854,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  if (location.hash) showRoute();
+  showRoute();
   return {
     render() {
       renderCalendar();
@@ -793,7 +865,8 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     afterConnect() {
       const [route, query] = location.hash.slice(1).split('?');
       const id = new URLSearchParams(query).get('video');
-      navigate(route === 'settings' && id && videoIdPattern.test(id) ? videoPageHash(id) : '#dashboard');
+      navigate(route === 'settings' && id && videoIdPattern.test(id) ? videoPageHash(id) : route && route !== 'settings' ? location.hash : '#dashboard');
     },
   };
 }
+

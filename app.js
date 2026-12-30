@@ -1,5 +1,5 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, releaseAt, videoPageLink } from './dashboard.mjs?v=16';
+import { dashboard, releaseAt, videoPageLink } from './dashboard.mjs?v=17';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, reorderPending, fileDate } from './queue.mjs';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
@@ -173,7 +173,11 @@ function attempt(action) {
   return async event => {
     event?.preventDefault();
     try { await action(event); }
-    catch (error) { message(error.message); }
+    catch (error) {
+      message(error.message);
+      if (!ui['settings-view'].hidden) ui.channel.textContent = error.message;
+      if (!ui['dashboard-view'].hidden) ui.dashboardStatus.textContent = error.message;
+    }
   };
 }
 
@@ -221,6 +225,7 @@ function render() {
   ui.queue.replaceChildren();
   for (const clip of clips) {
     const row = ui.queue.insertRow();
+    row.setAttribute('role', 'row');
     row.insertCell().textContent = clip.path;
     const date = clip.date || { at: JSON.parse(clip.key)[2], source: 'Modified' };
     row.insertCell().textContent = Number.isFinite(date.at)
@@ -283,6 +288,10 @@ function render() {
       }));
       actions.append(remove);
     }
+    ['Clip', 'File date', 'Title', 'Release', 'Status', 'Actions'].forEach((label, index) => {
+      row.cells[index].dataset.label = label;
+      row.cells[index].setAttribute('role', 'cell');
+    });
   }
 }
 
@@ -656,6 +665,8 @@ async function runQueue() {
   });
 }
 
+if (!('webkitdirectory' in ui.folder)) ui.folderField.hidden = true;
+if (matchMedia('(max-width: 640px)').matches) ui.batchOptions.open = false;
 ui.origin.textContent = 'Authorized origin: ' + location.origin;
 ui.account.onsubmit = attempt(() => connect());
 ui.switchAccount.onclick = attempt(() => connect(true));
@@ -669,7 +680,7 @@ ui.disconnectAccount.onclick = () => {
   render();
 };
 ui.dashboardConnect.onclick = attempt(async () => {
-  if (remembered && ui.client.value === remembered.clientId) return connect();
+  if (ui.client.value.trim().endsWith('.apps.googleusercontent.com')) return connect();
   document.querySelector('[data-view="settings-view"]').click();
 });
 ui.sortQueue.onclick = attempt(() => exclusive(async () => {
@@ -745,3 +756,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
     message('Offline startup could not be enabled. Queue changes still save in this browser.');
   });
 }
+

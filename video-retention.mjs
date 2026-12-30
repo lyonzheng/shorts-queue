@@ -82,7 +82,7 @@ function mountChart(ui, points, duration) {
       ctx.fillText(percentage.format(value), plotLeft - 8, y(value));
     }
     ctx.textAlign = 'center';
-    for (const position of [0, 0.25, 0.5, 0.75, 1]) {
+    for (const position of (width < 320 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1])) {
       ctx.fillText(tickLabel(position), x(position), yBottom + 17);
     }
     ctx.lineWidth = 2.5;
@@ -123,19 +123,20 @@ function mountChart(ui, points, duration) {
   slider.max = String(points.length - 1);
   slider.disabled = points.length === 1;
   slider.oninput = () => select(Number(slider.value));
-  canvas.onpointermove = event => {
-    if (event.pointerType === 'touch') return;
+  function selectPointer(event) {
     const position = (event.offsetX - plotLeft) / plotWidth;
     const nearest = points.reduce((best, point, i) =>
       Math.abs(point.position - position) < Math.abs(points[best].position - position) ? i : best, 0);
     if (nearest !== index) select(nearest);
-  };
+  }
+  canvas.onpointerdown = selectPointer;
+  canvas.onpointermove = event => { if (event.pointerType !== 'touch') selectPointer(event); };
   const observer = new ResizeObserver(draw);
   observer.observe(canvas);
   select(0);
   return () => {
     observer.disconnect();
-    canvas.onpointermove = slider.oninput = null;
+    canvas.onpointerdown = canvas.onpointermove = slider.oninput = null;
   };
 }
 
@@ -246,3 +247,4 @@ export function videoRetention(ui, request) {
     },
   };
 }
+

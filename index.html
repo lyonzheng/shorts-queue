@@ -2,26 +2,28 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Shorts Queue</title>
-<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="style.css?v=17">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=16" type="module"></script>
+<script src="app.js?v=17" type="module"></script>
 </head>
 <body>
-<header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> Shorts Queue</div><button class="primary" data-go="queue-view">Upload</button></header>
+<header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
+<div id="mobileTransfer" class="mobile-only transfer-strip" hidden><button data-go="queue-view" type="button"><span id="mobileTransferText"></span><progress id="mobileTransferProgress" aria-label="Batch upload progress"></progress></button></div>
 <div class="workspace">
 <aside class="rail">
 <div id="railChannel" class="rail-channel">YouTube channel</div>
 <nav class="tabs" aria-label="Studio navigation">
-<button data-view="dashboard-view" aria-current="page">Dashboard</button>
-<button data-view="content-view">Content</button>
-<button data-view="queue-view" class="subnav">Upload queue</button>
-<button data-view="calendar-view" class="subnav">Calendar</button>
-<button data-view="devices-view" class="subnav">Other devices</button>
-<button data-view="analytics-view">Analytics</button>
-<button data-view="comments-view">Comments</button>
-<button data-view="settings-view">Settings</button>
+<button data-view="dashboard-view" aria-current="page"><span class="desktop-label">Dashboard</span><span class="mobile-only nav-label"><span aria-hidden="true" class="nav-icon">⌂</span>Home</span></button>
+<button data-view="content-view"><span class="desktop-label">Content</span><span class="mobile-only nav-label"><span aria-hidden="true" class="nav-icon">▤</span>Content</span></button>
+<button data-view="queue-view" class="subnav"><span class="desktop-label">Upload queue</span><span class="mobile-only nav-label"><span aria-hidden="true" class="nav-icon">↑</span>Upload</span></button>
+<button data-view="calendar-view" data-mobile-more class="subnav">Calendar</button>
+<button data-view="devices-view" data-mobile-more class="subnav">Other devices</button>
+<button data-view="analytics-view"><span class="desktop-label">Analytics</span><span class="mobile-only nav-label"><span aria-hidden="true" class="nav-icon">▥</span>Analytics</span></button>
+<button data-view="comments-view" data-mobile-more>Comments</button>
+<button data-view="settings-view" data-mobile-more>Settings</button>
+<button id="mobileMore" class="mobile-only" type="button" aria-expanded="false" aria-label="More navigation options"><span aria-hidden="true" class="nav-icon">☰</span>More</button>
 </nav>
 </aside>
 <main>
@@ -72,9 +74,12 @@
 <div id="queue-view" hidden>
 <section aria-labelledby="batch-title">
 <h2 id="batch-title">Batch settings</h2>
+<div class="fields file-pickers">
+<label id="folderField">Choose folder<input id="folder" type="file" webkitdirectory multiple></label>
+<label>Choose videos<input id="files" type="file" accept="video/*,.mkv" multiple></label>
+</div>
+<details id="batchOptions" class="batch-options" open><summary>Batch options</summary>
 <div class="fields">
-<label>Choose folder<input id="folder" type="file" webkitdirectory multiple></label>
-<label>Choose files<input id="files" type="file" accept="video/*,.mkv" multiple></label>
 <label>Title template<input id="template" value="{filename}"></label>
 <label>Release mode<select id="mode"><option value="private">Private uploads</option><option value="schedule">Scheduled public releases</option></select></label>
 <div id="schedule" hidden><label>First release (Eastern Time)<input id="first" type="datetime-local"></label><label>Hours between releases<input id="interval" type="number" min="1" step="1" value="24"></label></div>
@@ -83,6 +88,8 @@
 </div>
 <p class="muted">Use {filename} and {number} in titles. Applying settings updates clips that haven’t started.</p>
 <button type="button" id="apply">Apply to queue</button>
+</details>
+<p class="mobile-only muted">Keep this page open and the screen awake while uploading. Switching apps or locking the phone may interrupt uploads.</p>
 </section>
 <section aria-labelledby="queue-title">
 <div class="bar"><h2 id="queue-title">Upload queue</h2><span id="count"></span></div>
@@ -90,7 +97,7 @@
 <div class="actions queue-order"><label>Upload order<select id="queueOrder"><option value="oldest">Creation date · oldest first</option><option value="newest">Creation date · newest first</option><option value="filename">Filename · A to Z</option></select></label><button id="sortQueue">Sort pending uploads</button><button id="reverseQueue">Reverse pending order</button></div>
 <p class="muted">Sorting uses the video creation timestamp when available, otherwise the file modification date. Release dates stay with their clips.</p>
 <p id="status" role="status" aria-live="polite"></p><p id="tabSyncStatus" class="muted" role="status"></p>
-<div class="table"><table><thead><tr><th>Clip</th><th>File date</th><th>Title</th><th>Release</th><th>Status</th><th>Action</th></tr></thead><tbody id="queue"></tbody></table></div>
+<div class="table"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">Clip</th><th role="columnheader">File date</th><th role="columnheader">Title</th><th role="columnheader">Release</th><th role="columnheader">Status</th><th role="columnheader">Action</th></tr></thead><tbody role="rowgroup" id="queue"></tbody></table></div>
 </section>
 </div>
 <section id="devices-view" hidden aria-labelledby="devices-title">
@@ -104,14 +111,15 @@
 <div class="actions"><button id="prevMonth">Previous month</button><button id="nextMonth">Next month</button><button id="todayMonth">This month</button></div>
 <h3 id="calendarMonth"></h3>
 <p id="calendarNote" class="muted"></p>
-<div class="table"><div id="calendarGrid" class="calendar"></div></div>
+<div class="table calendar-wrap"><div id="calendarGrid" class="calendar"></div></div>
+<div id="calendarAgenda" class="mobile-only calendar-agenda" aria-live="polite"></div>
 </section>
 <section id="content-view" hidden aria-labelledby="content-title">
 <h2 id="content-title">Channel content</h2>
 <div class="actions"><button id="loadContent">Refresh from YouTube</button><button id="moreContent" disabled>Load remaining history</button></div>
 <div class="fields"><label>Search loaded videos<input id="contentSearch" type="search"></label><label>Visibility<select id="contentFilter"><option value="">All</option><option>Public</option><option>Private</option><option>Scheduled</option><option>Unlisted</option></select></label></div>
 <p id="contentStatus" role="status"></p>
-<div class="table"><table><thead><tr><th>Title</th><th>Visibility</th><th>Date</th><th>Lifetime views</th><th>Likes</th><th>Comments</th></tr></thead><tbody id="contentRows"></tbody></table></div>
+<div class="table"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">Title</th><th role="columnheader">Visibility</th><th role="columnheader">Date</th><th role="columnheader">Lifetime views</th><th role="columnheader">Likes</th><th role="columnheader">Comments</th></tr></thead><tbody role="rowgroup" id="contentRows"></tbody></table></div>
 </section>
 <section id="video-view" hidden aria-labelledby="videoTitle">
 <button class="text-button" data-go="content-view">Back to content</button>
@@ -165,7 +173,7 @@
 <p id="analyticsStatus" role="status"></p>
 <div id="analyticsTotals" class="stats"></div>
 <h3>Top videos by views</h3>
-<div class="table"><table><thead><tr><th>Title</th><th>Views</th><th>Watch minutes</th><th>Average view</th><th>Subscribers gained</th></tr></thead><tbody id="analyticsRows"></tbody></table></div>
+<div class="table"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">Title</th><th role="columnheader">Views</th><th role="columnheader">Watch minutes</th><th role="columnheader">Average view</th><th role="columnheader">Subscribers gained</th></tr></thead><tbody role="rowgroup" id="analyticsRows"></tbody></table></div>
 </section>
 <section id="comments-view" hidden aria-labelledby="comments-title">
 <h2 id="comments-title">Comments</h2>
@@ -177,3 +185,4 @@
 </div>
 </body>
 </html>
+
