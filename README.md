@@ -54,7 +54,7 @@ Channel data loads when requested and stays in memory. The calendar can display 
 
 ## Upload order and reconnecting
 
-Use **Move up**, **Move down**, **Sort pending uploads**, or **Reverse pending order** in the queue. Sort by embedded video creation date for supported MP4 and MOV files. Where it is missing, the browser supplies the file modification date. Re-select older queue items to read embedded dates for them. You can reorder paused uploads after the current request stops. Completed entries keep their positions, and existing release dates stay with each clip. To assign new titles and release slots to unstarted clips in the new order, review your batch settings and select **Apply to queue**.
+Use **Move up**, **Move down**, **Sort pending uploads**, or **Reverse pending order** in the queue. Sort by embedded video creation date for supported MP4 and MOV files. Where it is missing, the browser supplies the file modification date. Reordering assigns scheduled release slots in queue order. Choose **Align release dates** to update dates in the current order. Future draft releases after the last known uploaded release use the batch spacing when there are no started scheduled uploads. Uploaded videos and dates already submitted with started uploads keep their existing schedules.
 
 Use the queue checkboxes to move selected pending clips up or down together. **Delete selected** removes the checked entries, and **Delete all** clears the entire queue after confirmation. Deleting queue entries leaves your source files and uploaded YouTube videos in place. It discards saved progress for any started entries you delete.
 

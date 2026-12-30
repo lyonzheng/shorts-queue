@@ -25,6 +25,20 @@ export function metadataFor(clip) {
 
 export const canReorder = clip => !clip.videoId;
 
+export function assignReleaseSlots(clips, prepareSlots) {
+  const scheduled = clips.filter(clip => !clip.videoId && clip.release);
+  const existing = scheduled.map(clip => clip.release).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const slots = scheduled.some(clip => clip.session) ? existing : prepareSlots(existing);
+  let index = 0;
+  return clips.map(clip => {
+    if (clip.videoId || !clip.release) return clip;
+    const release = slots[index++];
+    if (Date.parse(release) === Date.parse(clip.release)) return clip;
+    if (clip.session) throw new Error('That order conflicts with a release date on a started upload. Finish that upload before changing this order.');
+    return { ...clip, release };
+  });
+}
+
 export function canMovePending(pending, selected, direction) {
   return pending.some((clip, index) => {
     const neighbor = pending[index + direction];

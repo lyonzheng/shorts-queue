@@ -5,7 +5,7 @@ const eastern = new Intl.DateTimeFormat('sv-SE', {
   hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
-function easternClock(value) {
+export function easternClock(value) {
   return eastern.format(new Date(value)).replace(' ', 'T');
 }
 

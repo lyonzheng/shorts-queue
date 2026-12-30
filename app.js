@@ -1,6 +1,6 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=32';
-import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, fileDate } from './queue.mjs?v=33';
+import { dashboard, easternClock, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=34';
+import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, assignReleaseSlots, fileDate } from './queue.mjs?v=34';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
 const queuePreview = localVideoPreview(ui.queuePreviewPlayer, ui.queuePreviewStatus);
@@ -139,8 +139,26 @@ async function moveClips(keys, direction) {
     message('The selected pending clips are already at that end of the queue.');
     return;
   }
-  await save(order);
-  message('Upload order saved.');
+  await save(alignQueueReleases(order));
+  message('Upload order and release dates saved.');
+}
+
+function latestUploadedRelease() {
+  const channelId = channel?.id || remembered?.id;
+  return clips.reduce((latest, clip) => clip.videoId && clip.channelId === channelId
+    ? Math.max(latest, Date.parse(clip.release) || 0) : latest, lastScheduledReleases[channelId] || 0);
+}
+
+function alignQueueReleases(order) {
+  const cutoff = Math.max(Date.now(), latestUploadedRelease());
+  return assignReleaseSlots(order, slots => {
+    const start = slots.findIndex(release => Date.parse(release) > cutoff);
+    if (start < 0 || start === slots.length - 1) return slots;
+    const interval = Number(ui.interval.value);
+    if (!Number.isSafeInteger(interval) || interval < 1) throw new Error('Set a whole number of hours between releases in Batch options.');
+    const first = easternClock(slots[start]);
+    return slots.map((release, index) => index <= start ? release : releaseAt(first, interval, index - start));
+  });
 }
 
 async function deleteClips(entries) {
@@ -326,6 +344,7 @@ function render() {
     input.disabled = running;
   }
   ui.prune.disabled = running || !clips.some(clip => clip.videoId);
+  ui.alignReleases.disabled = running || !clips.some(clip => !clip.videoId && clip.release && !clip.session);
   renderDashboard();
   const label = remembered ? 'Reconnect ' + remembered.title : 'Connect YouTube';
   ui.connectAccount.textContent = remembered ? 'Reconnect YouTube' : 'Connect YouTube';
@@ -455,7 +474,7 @@ function settings(previousClips = clips) {
   const scheduled = ui.mode.value === 'schedule';
   if (scheduled && ui.continueDaily.checked) {
     const channelId = channel?.id || remembered?.id;
-    let latest = lastScheduledReleases[channelId] || 0;
+    let latest = latestUploadedRelease();
     for (const clip of previousClips) {
       if (!clip.channelId || clip.channelId === channelId) {
         latest = Math.max(latest, Date.parse(clip.release) || 0);
@@ -1016,18 +1035,21 @@ ui.sortQueue.onclick = attempt(() => exclusive(async () => {
   const mode = ui.queueOrder.value;
   const date = clip => clip.date?.at ?? JSON.parse(clip.key)[2] ?? 0;
   const byFilename = (a, b) => a.path.localeCompare(b.path, undefined, { numeric: true });
-  clips = reorderPending(clips, (a, b) => {
+  const order = reorderPending(clips, (a, b) => {
     const difference = mode === 'filename' ? 0 : mode === 'newest' ? date(b) - date(a) : date(a) - date(b);
     return difference || byFilename(a, b);
   });
-  await save();
-  message('Upload order saved.');
+  await save(alignQueueReleases(order));
+  message('Upload order and release dates saved.');
 }));
 ui.reverseQueue.onclick = attempt(() => exclusive(async () => {
   const order = new Map(clips.map((clip, index) => [clip.key, index]));
-  clips = reorderPending(clips, (a, b) => order.get(b.key) - order.get(a.key));
-  await save();
-  message('Pending upload order reversed.');
+  await save(alignQueueReleases(reorderPending(clips, (a, b) => order.get(b.key) - order.get(a.key))));
+  message('Pending upload order reversed and release dates aligned.');
+}));
+ui.alignReleases.onclick = attempt(() => exclusive(async () => {
+  await save(alignQueueReleases(clips));
+  message('Pending release dates aligned with the upload order.');
 }));
 ui.mode.onchange = () => { ui.schedule.hidden = ui.mode.value !== 'schedule'; };
 ui.saveBatch.onclick = () => {
@@ -1062,7 +1084,7 @@ ui.apply.onclick = attempt(() => exclusive(async () => {
     applySettings(copy, config, count++);
     return copy;
   });
-  await save(updated);
+  await save(alignQueueReleases(updated));
   message('Settings applied to ' + count + ' unstarted clip(s).');
 }));
 ui.prune.onclick = attempt(() => exclusive(async () => {
