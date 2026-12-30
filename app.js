@@ -317,7 +317,13 @@ function render() {
   ui.dashboardConnect.textContent = label;
   ui.switchAccount.hidden = !remembered;
   ui.disconnectAccount.hidden = !channel;
-  for (const control of [ui.client, ui.loginHint, ui.analyticsAccess, ui.deviceSync, ui.connectAccount, ui.switchAccount, ui.disconnectAccount, ui.dashboardConnect]) {
+  ui.connectionWarning.hidden = !remembered || Boolean(channel);
+  if (!ui.connectionWarning.hidden) {
+    ui.connectionWarningText.textContent = connecting
+      ? 'Connecting to YouTube…'
+      : 'YouTube is disconnected. Reconnect to ' + remembered.title + ' to continue.';
+  }
+  for (const control of [ui.client, ui.loginHint, ui.analyticsAccess, ui.deviceSync, ui.connectAccount, ui.switchAccount, ui.disconnectAccount, ui.dashboardConnect, ui.reconnectYouTube]) {
     control.disabled = running || connecting;
   }
   const pending = clips.filter(canReorder);
@@ -907,9 +913,17 @@ ui.disconnectAccount.onclick = () => {
   ui.channel.textContent = 'YouTube disconnected.';
   render();
 };
-ui.dashboardConnect.onclick = attempt(async () => {
-  if (ui.client.value.trim().endsWith('.apps.googleusercontent.com')) return connect();
-  document.querySelector('[data-view="settings-view"]').click();
+ui.dashboardConnect.onclick = ui.reconnectYouTube.onclick = attempt(async () => {
+  if (!ui.client.value.trim().endsWith('.apps.googleusercontent.com')) {
+    document.querySelector('[data-view="settings-view"]').click();
+    return;
+  }
+  try {
+    await connect();
+  } catch (error) {
+    if (!ui.connectionWarning.hidden) ui.connectionWarningText.textContent = error.message;
+    throw error;
+  }
 });
 ui.selectAllClips.onchange = () => {
   const checked = ui.selectAllClips.checked;

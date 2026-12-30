@@ -65,6 +65,8 @@ body{margin:0}
 .rail button[aria-current=page]{font-weight:700;border-color:#454952}
 .rail .subnav{padding-left:22px;font-size:.9rem;color:#c6cbd5}
 main{max-width:1390px;width:100%;padding:24px clamp(14px,3vw,40px) 48px;margin:0 auto}
+.connection-warning{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;margin-bottom:16px;padding:10px 14px;border:1px solid #946b27;border-radius:8px;background:#2a2114;color:#ffe0a0}
+.connection-warning p{margin:0;overflow-wrap:anywhere}
 .dashboard-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .dashboard-heading h1{font-size:clamp(1.65rem,3vw,2.15rem);margin:0}
 .dashboard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
