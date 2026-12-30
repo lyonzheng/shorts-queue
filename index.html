@@ -6,7 +6,7 @@
 <title>Shorts Queue</title>
 <link rel="stylesheet" href="style.css?v=32">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=32" type="module"></script>
+<script src="app.js?v=33" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -116,8 +116,8 @@
 <div class="actions queue-selection" role="group" aria-label="Upload queue actions">
 <label><input id="selectAllClips" type="checkbox" disabled> Select all</label>
 <span id="selectionCount" aria-live="polite">0 selected</span>
-<button id="moveSelectedUp" title="Move selected unstarted clips up" disabled>Move selected up</button>
-<button id="moveSelectedDown" title="Move selected unstarted clips down" disabled>Move selected down</button>
+<button id="moveSelectedUp" title="Move checked pending clips up" disabled>Move selected up</button>
+<button id="moveSelectedDown" title="Move checked pending clips down" disabled>Move selected down</button>
 <button id="deleteSelectedClips" disabled>Delete selected</button>
 <button id="deleteAllClips" disabled>Delete all</button>
 </div>

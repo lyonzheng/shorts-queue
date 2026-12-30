@@ -23,7 +23,7 @@ export function metadataFor(clip) {
   return { snippet: { title: clip.title, description: clip.description, categoryId: '20' }, status };
 }
 
-export const canReorder = clip => !clip.videoId && !clip.session;
+export const canReorder = clip => !clip.videoId;
 
 export function canMovePending(pending, selected, direction) {
   return pending.some((clip, index) => {

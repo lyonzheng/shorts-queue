@@ -1,6 +1,6 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
 import { dashboard, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=32';
-import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, fileDate } from './queue.mjs?v=19';
+import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, fileDate } from './queue.mjs?v=33';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
 const queuePreview = localVideoPreview(ui.queuePreviewPlayer, ui.queuePreviewStatus);
@@ -135,7 +135,10 @@ function renderQueueSelection(pending = clips.filter(canReorder)) {
 
 async function moveClips(keys, direction) {
   const order = movePending(clips, keys, direction);
-  if (order === clips) return;
+  if (order === clips) {
+    message('The selected pending clips are already at that end of the queue.');
+    return;
+  }
   await save(order);
   message('Upload order saved.');
 }
@@ -429,11 +432,13 @@ function render() {
         button.onclick = attempt(() => exclusive(() => moveClips(new Set([clip.key]), direction)));
         actions.append(button);
       }
+    }
+    if (canReorder(clip) && !clip.session) {
       const remove = document.createElement('button');
       remove.textContent = 'Remove';
       remove.disabled = running;
       remove.onclick = attempt(() => exclusive(() => deleteClips(
-        clips.filter(item => item.key === clip.key && canReorder(item))
+        clips.filter(item => item.key === clip.key && canReorder(item) && !item.session)
       )));
       actions.append(remove);
     }
@@ -1049,10 +1054,10 @@ for (const picker of [ui.folder, ui.files]) {
   });
 }
 ui.apply.onclick = attempt(() => exclusive(async () => {
-  const config = settings(clips.filter(clip => !canReorder(clip)));
+  const config = settings(clips.filter(clip => clip.session || clip.videoId));
   let count = 0;
   const updated = clips.map(clip => {
-    if (!canReorder(clip)) return clip;
+    if (clip.session || clip.videoId) return clip;
     const copy = { ...clip };
     applySettings(copy, config, count++);
     return copy;
