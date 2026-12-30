@@ -76,6 +76,8 @@ main{max-width:1390px;width:100%;padding:24px clamp(14px,3vw,40px) 48px;margin:0
 .latest-preview{display:block;max-height:200px;width:100%;object-fit:contain;background:#111216;border-radius:8px;margin:0 0 12px}
 #videoTitle,#videoDescription{overflow-wrap:anywhere}
 #videoDescription{white-space:pre-wrap}
+#videoEditForm{display:block}
+#videoEditFields{border:0;padding:0;margin:0;min-width:0}
 .video-meta{margin-bottom:14px;color:#b6becb}
 .retention-panel{background:#171a1f}
 .retention-panel .bar{align-items:center}

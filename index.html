@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Shorts Queue</title>
-<link rel="stylesheet" href="style.css?v=28">
+<link rel="stylesheet" href="style.css?v=29">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=28" type="module"></script>
+<script src="app.js?v=29" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -152,6 +152,20 @@
 <button id="videoRetry" hidden>Retry</button>
 <div id="videoDetails" hidden>
 <div class="actions video-meta"><strong id="videoVisibility"></strong><time id="videoDate"></time><span id="videoDuration" hidden></span></div>
+<section id="videoEditor" hidden aria-labelledby="video-editor-title">
+<h2 id="video-editor-title">Edit video</h2>
+<button id="videoAuthorizeEdit" type="button" hidden>Allow video editing</button>
+<form id="videoEditForm" hidden>
+<fieldset id="videoEditFields" class="fields">
+<label class="wide">Title<input id="videoEditTitle" required></label>
+<label class="wide">Description<textarea id="videoEditDescription" rows="5"></textarea></label>
+<label>Visibility<select id="videoEditVisibility"><option id="videoEditSchedule" value="scheduled" hidden>Keep scheduled release</option><option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option></select></label>
+<p id="videoEditScheduleWarning" class="muted" hidden>Changing visibility removes the scheduled release.</p>
+<div class="wide"><button class="primary" type="submit">Save changes</button></div>
+</fieldset>
+</form>
+<p id="videoEditStatus" role="status"></p>
+</section>
 <section class="retention-panel" aria-labelledby="retention-title">
 <div class="bar">
 <h2 id="retention-title">Audience retention</h2>

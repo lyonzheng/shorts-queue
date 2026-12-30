@@ -46,6 +46,35 @@ const number = value => value == null ? '—' : Number(value).toLocaleString();
 const visibility = video => video.status.privacyStatus === 'private' && video.status.publishAt
   ? 'Scheduled' : video.status.privacyStatus.replace(/^./, letter => letter.toUpperCase());
 
+const editVisibility = status => status.privacyStatus === 'private' && status.publishAt ? 'scheduled' : status.privacyStatus;
+
+function videoUpdate(original, current, values) {
+  const body = { id: current.id };
+  const before = original.snippet;
+  const latest = current.snippet;
+  const titleChanged = values.title !== before.title;
+  const descriptionChanged = values.description !== (before.description || '');
+  if (titleChanged || descriptionChanged) {
+    if ((titleChanged && before.title !== latest.title) ||
+        (descriptionChanged && (before.description || '') !== (latest.description || ''))) {
+      throw new Error('The title or description changed on YouTube. Reload the video and try again.');
+    }
+    const { categoryId, tags, defaultLanguage, defaultAudioLanguage } = latest;
+    const title = titleChanged ? values.title : latest.title;
+    const description = descriptionChanged ? values.description : (latest.description || '');
+    body.snippet = { title, description, categoryId, tags, defaultLanguage, defaultAudioLanguage };
+  }
+  if (values.visibility !== editVisibility(original.status)) {
+    if (!['private', 'unlisted', 'public'].includes(values.visibility)) throw new Error('Choose a valid visibility.');
+    if (original.status.privacyStatus !== current.status.privacyStatus || original.status.publishAt !== current.status.publishAt) {
+      throw new Error('The visibility changed on YouTube. Reload the video and try again.');
+    }
+    const { embeddable, publicStatsViewable, license, selfDeclaredMadeForKids } = current.status;
+    body.status = { privacyStatus: values.visibility, embeddable, publicStatsViewable, license, selfDeclaredMadeForKids };
+  }
+  return body;
+}
+
 function element(tag, content) {
   const node = document.createElement(tag);
   if (content !== undefined) node.textContent = content;
@@ -108,7 +137,7 @@ function videoId(input) {
   throw new Error('Enter a YouTube video ID, watch link, or Shorts link.');
 }
 
-export function dashboard(ui, { request, currentClips, currentChannel, uploadState }) {
+export function dashboard(ui, { request, currentClips, currentChannel, uploadState, authorizeVideoEditing }) {
   let month = dateKey(Date.now()).slice(0, 7);
   let selectedDay = dateKey(Date.now());
   let activeView;
@@ -279,7 +308,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     return data.items || [];
   }
 
-  async function renderVideo() {
+  async function renderVideo(updatedVideo) {
     if (ui['video-view'].hidden) return;
     const id = activeVideoId;
     const channel = currentChannel();
@@ -290,6 +319,8 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     ui.videoTitle.textContent = 'Video details';
     document.title = 'Video details · Shorts Queue';
     ui.videoDetails.hidden = ui.videoConnect.hidden = ui.videoRetry.hidden = true;
+    ui.videoEditor.hidden = true;
+    ui.videoEditStatus.textContent = '';
     ui.videoPreview.replaceChildren();
     if (!videoIdPattern.test(id)) {
       ui.videoStatus.textContent = 'This link doesn’t contain a valid YouTube video ID.';
@@ -302,7 +333,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     }
     ui.videoStatus.textContent = 'Loading video details…';
     try {
-      const [video] = await videoDetails([id], true);
+      const video = updatedVideo || (await videoDetails([id], true))[0];
       const isCurrent = () => videoRequest === job && currentChannel() === channel;
       if (!isCurrent()) return;
       if (!video) {
@@ -329,6 +360,18 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       ui.videoDescriptionBlock.hidden = !snippet.description;
       ui.videoEdit.hidden = snippet.channelId !== channel.id;
       ui.videoEdit.href = 'https://studio.youtube.com/video/' + encodeURIComponent(id) + '/edit';
+      if (snippet.channelId === channel.id) {
+        job.video = video;
+        ui.videoEditor.hidden = false;
+        ui.videoAuthorizeEdit.hidden = Boolean(channel.canEditVideos);
+        ui.videoEditForm.hidden = !channel.canEditVideos;
+        ui.videoEditFields.disabled = false;
+        ui.videoEditTitle.value = snippet.title;
+        ui.videoEditDescription.value = snippet.description || '';
+        ui.videoEditVisibility.value = editVisibility(status);
+        ui.videoEditSchedule.hidden = editVisibility(status) !== 'scheduled';
+        ui.videoEditScheduleWarning.hidden = true;
+      }
       const watchable = ['public', 'unlisted'].includes(status.privacyStatus);
       ui.videoWatch.hidden = !watchable;
       ui.videoWatch.href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(id);
@@ -357,6 +400,72 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       ui.videoRetry.hidden = false;
     }
   }
+
+  ui.videoAuthorizeEdit.onclick = async () => {
+    const id = activeVideoId;
+    ui.videoAuthorizeEdit.disabled = true;
+    try {
+      await authorizeVideoEditing();
+    } catch (error) {
+      if (!ui['video-view'].hidden && activeVideoId === id) ui.videoEditStatus.textContent = error.message;
+    } finally {
+      ui.videoAuthorizeEdit.disabled = false;
+    }
+  };
+  ui.videoEditVisibility.onchange = () => {
+    ui.videoEditScheduleWarning.hidden = ui.videoEditSchedule.hidden || ui.videoEditVisibility.value === 'scheduled';
+  };
+  ui.videoEditForm.onsubmit = async event => {
+    event.preventDefault();
+    const job = videoRequest;
+    if (!job?.video || job.saving || !job.channel.canEditVideos || job.channel !== currentChannel()) return;
+    const values = {
+      title: ui.videoEditTitle.value.trim(),
+      description: ui.videoEditDescription.value.replace(/\r\n?/g, '\n'),
+      visibility: ui.videoEditVisibility.value,
+    };
+    job.saving = true;
+    ui.videoEditFields.disabled = true;
+    const isCurrent = () => videoRequest === job && currentChannel() === job.channel;
+    try {
+      if (!values.title || [...values.title].length > 100 || /[<>]/.test(values.title)) {
+        throw new Error('Use a title of 1 to 100 characters without angle brackets.');
+      }
+      if (new TextEncoder().encode(values.description).length > 5000 || /[<>]/.test(values.description)) {
+        throw new Error('Use a description of up to 5,000 bytes without angle brackets.');
+      }
+      if (Object.keys(videoUpdate(job.video, job.video, values)).length === 1) {
+        ui.videoEditStatus.textContent = 'No changes to save.';
+        return;
+      }
+      ui.videoEditStatus.textContent = 'Saving changes on YouTube…';
+      const [latest] = await videoDetails([job.id], true);
+      if (!isCurrent()) return;
+      if (latest?.snippet.channelId !== job.channel.id) throw new Error('YouTube could not verify ownership of this video.');
+      const body = videoUpdate(job.video, latest, values);
+      const part = Object.keys(body).filter(key => key !== 'id').join(',');
+      const response = await request('https://www.googleapis.com/youtube/v3/videos?' + new URLSearchParams({ part }), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (currentChannel() !== job.channel) return;
+      const updated = { ...latest, ...response };
+      videos.set(updated.id, updated);
+      if (communityVideos.has(updated.id)) communityVideos.set(updated.id, updated);
+      renderContent();
+      renderUpcoming();
+      if (!isCurrent()) return;
+      videoRequest = null;
+      await renderVideo(updated);
+      if (videoRequest?.video === updated) ui.videoEditStatus.textContent = 'Changes saved on YouTube.';
+    } catch (error) {
+      if (isCurrent()) ui.videoEditStatus.textContent = error.message;
+    } finally {
+      job.saving = false;
+      if (isCurrent()) ui.videoEditFields.disabled = false;
+    }
+  };
 
   function renderContent() {
     const query = ui.contentSearch.value.trim().toLowerCase();

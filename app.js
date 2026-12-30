@@ -1,5 +1,5 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=24';
+import { dashboard, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=29';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, fileDate } from './queue.mjs?v=19';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
@@ -71,8 +71,13 @@ const { render: renderDashboard, afterConnect: showConnectedView } = dashboard(u
   currentClips: () => clips,
   currentChannel: () => channel,
   uploadState: () => ({ running, paused, activeClip }),
-  request: async url => {
-    const response = await googleFetch(url);
+  authorizeVideoEditing: async () => {
+    if (running || connecting) throw new Error('Wait for the current activity to finish, then try again.');
+    await connect(false, true);
+    if (!channel?.canEditVideos) throw new Error('Allow video editing access in the Google permission screen.');
+  },
+  request: async (url, options) => {
+    const response = await googleFetch(url, options);
     if (!response.ok) throw await responseError(response);
     return response.json();
   },
@@ -604,6 +609,7 @@ const youtubeScopes = [
   'https://www.googleapis.com/auth/youtube.upload',
   'https://www.googleapis.com/auth/youtube.readonly',
 ];
+const videoEditScope = 'https://www.googleapis.com/auth/youtube.force-ssl';
 
 async function fetchChannel() {
   const response = await googleFetch('https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails,statistics&mine=true&maxResults=50');
@@ -613,10 +619,10 @@ async function fetchChannel() {
   return data.items[0];
 }
 
-function activateChannel(item, analytics, driveSync) {
+function activateChannel(item, analytics, driveSync, canEditVideos) {
   channel = {
     id: item.id, title: item.snippet.title,
-    uploads: item.contentDetails?.relatedPlaylists?.uploads, stats: item.statistics, analytics, driveSync,
+    uploads: item.contentDetails?.relatedPlaylists?.uploads, stats: item.statistics, analytics, driveSync, canEditVideos,
   };
   clearTimeout(expiryTimer);
   expiryTimer = setTimeout(expireConnection, Math.max(0, tokenExpiry - Date.now()));
@@ -646,7 +652,7 @@ async function restoreConnection() {
   try {
     const item = await fetchChannel();
     if (item.id !== saved.channelId || Date.now() >= tokenExpiry) return expireConnection();
-    activateChannel(item, saved.analytics === true, saved.driveSync === true);
+    activateChannel(item, saved.analytics === true, saved.driveSync === true, saved.canEditVideos === true);
   } catch (error) {
     accessToken = null;
     ui.channel.textContent = 'Could not restore the session. Reconnect if this continues.';
@@ -657,11 +663,12 @@ async function restoreConnection() {
   }
 }
 
-async function connect(switching = false) {
+async function connect(switching = false, editing = false) {
   if (connecting || running) return;
   const clientId = ui.client.value.trim();
   const analyticsScope = 'https://www.googleapis.com/auth/yt-analytics.readonly';
   const scopes = [...youtubeScopes];
+  if (editing || remembered?.canEditVideos) scopes.push(videoEditScope);
   if (ui.analyticsAccess.checked) scopes.push(analyticsScope);
   if (ui.deviceSync.checked) scopes.push(DRIVE_SCOPE);
   if (!clientId.endsWith('.apps.googleusercontent.com')) throw new Error('Enter a Google Web application OAuth client ID.');
@@ -669,6 +676,7 @@ async function connect(switching = false) {
   const previous = !switching && remembered?.clientId === clientId ? remembered : null;
   const hint = ui.loginHint.value.trim();
   const useHint = previous && hint && !chooseAccountOnReconnect;
+  const oldSession = editing && channel ? { channel, accessToken, tokenExpiry } : null;
   connecting = true;
   clearTimeout(expiryTimer);
   channel = null;
@@ -685,7 +693,7 @@ async function connect(switching = false) {
         error_callback: result => reject(new Error(result.message || result.type)),
       });
       client.requestAccessToken({
-        prompt: useHint ? '' : 'select_account',
+        prompt: editing ? (useHint ? 'consent' : 'select_account consent') : (useHint ? '' : 'select_account'),
         ...(useHint ? { login_hint: hint } : {}),
       });
     });
@@ -694,33 +702,41 @@ async function connect(switching = false) {
     }
     const analytics = scopes.includes(analyticsScope) && google.accounts.oauth2.hasGrantedAllScopes(token, analyticsScope);
     const syncEnabled = scopes.includes(DRIVE_SCOPE) && google.accounts.oauth2.hasGrantedAllScopes(token, DRIVE_SCOPE);
+    const canEditVideos = scopes.includes(videoEditScope) && google.accounts.oauth2.hasGrantedAllScopes(token, videoEditScope);
     accessToken = token.access_token;
     const ttl = Number(token.expires_in) * 1000;
     if (!Number.isFinite(ttl) || ttl <= 0) throw new Error('Google did not return a valid access-token lifetime.');
     tokenExpiry = Date.now() + ttl;
     const item = await fetchChannel();
-    if (previous && item.id !== previous.id) {
-      throw new Error('Google returned a different channel. Reconnect again and choose ' + previous.title + '.');
+    const expectedChannel = oldSession?.channel || previous;
+    if (expectedChannel && item.id !== expectedChannel.id) {
+      throw new Error('Google returned a different channel. Reconnect again and choose ' + expectedChannel.title + '.');
     }
-    activateChannel(item, analytics, syncEnabled);
+    activateChannel(item, analytics, syncEnabled, canEditVideos);
     if ((switching && remembered?.id !== channel.id && hint === remembered?.hint) || (previous && chooseAccountOnReconnect)) {
       ui.loginHint.value = '';
     }
     chooseAccountOnReconnect = false;
-    remembered = { id: channel.id, title: channel.title, clientId, hint: ui.loginHint.value.trim(), analytics, driveSync: syncEnabled };
+    remembered = { id: channel.id, title: channel.title, clientId, hint: ui.loginHint.value.trim(), analytics, driveSync: syncEnabled, canEditVideos };
     localStorage.setItem('shorts-client-id', clientId);
     localStorage.setItem('shorts-last-channel', JSON.stringify(remembered));
     const session = {
-      token: accessToken, expiresAt: tokenExpiry, channelId: channel.id, clientId, analytics, driveSync: syncEnabled,
+      token: accessToken, expiresAt: tokenExpiry, channelId: channel.id, clientId, analytics, driveSync: syncEnabled, canEditVideos,
     };
     try { sessionStorage.setItem(sessionKey, JSON.stringify(session)); } catch {}
     try { await storage('readwrite', store => store.put(session, sessionKey)); } catch {}
     showConnectedView();
   } catch (error) {
     if (useHint) chooseAccountOnReconnect = true;
-    accessToken = null;
-    channel = null;
-    ui.channel.textContent = error.message;
+    if (oldSession && oldSession.tokenExpiry > Date.now()) {
+      ({ channel, accessToken, tokenExpiry } = oldSession);
+      expiryTimer = setTimeout(expireConnection, tokenExpiry - Date.now());
+      ui.channel.textContent = 'Connected to ' + channel.title + ' (' + channel.id + ')';
+    } else {
+      accessToken = null;
+      channel = null;
+      ui.channel.textContent = error.message;
+    }
     ui.dashboardStatus.textContent = error.message;
     throw error;
   } finally {
