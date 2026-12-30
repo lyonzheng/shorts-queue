@@ -387,6 +387,7 @@ async function importFiles(files) {
     await save();
     message('Selected ' + selected.length + ' video file(s). Previously uploaded files cleared from the queue stay excluded.');
   });
+  return selected.length;
 }
 
 function forgetSession(expectedToken) {
@@ -810,7 +811,13 @@ for (const picker of [ui.folder, ui.files]) {
   picker.onchange = attempt(async () => {
     const selected = [...picker.files];
     picker.value = '';
-    await importFiles(selected);
+    if (!selected.length) return;
+    if (picker === ui.folder) ui.folderStatus.textContent = '';
+    const count = await importFiles(selected);
+    if (picker === ui.folder) {
+      const folder = selected[0].webkitRelativePath.split('/')[0];
+      ui.folderStatus.textContent = (folder ? folder + ' · ' : '') + count + (count === 1 ? ' video found' : ' videos found');
+    }
   });
 }
 ui.apply.onclick = attempt(() => exclusive(async () => {
