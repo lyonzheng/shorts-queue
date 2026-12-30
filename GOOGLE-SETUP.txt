@@ -1,0 +1,60 @@
+Shorts Queue Google Cloud setup
+===============================
+
+GitHub repository
+https://github.com/lyonzheng/shorts-queue
+
+Live app
+https://lyonzheng.github.io/shorts-queue/
+
+Google Cloud project ID
+youtube-project-519219
+
+Google Cloud project number
+998555847727
+
+OAuth client name and type
+Shorts Queue, Web application
+
+Public OAuth Client ID
+998555847727-7t5m2qg7bj9l1ps0rmafg5v2sac25rca.apps.googleusercontent.com
+
+Authorized JavaScript origin
+https://lyonzheng.github.io
+
+The origin has no path or trailing slash. Leave Authorized redirect URIs
+empty for the Google Identity Services browser token flow.
+
+Google Cloud Console
+Project dashboard
+https://console.cloud.google.com/home/dashboard?project=youtube-project-519219
+
+OAuth client and authorized origins
+https://console.cloud.google.com/auth/clients?project=youtube-project-519219
+Open Shorts Queue to view or edit the Web application client.
+
+OAuth audience and test users
+https://console.cloud.google.com/auth/audience?project=youtube-project-519219
+While the app is in Testing, add the Google account that manages your
+YouTube channel under Test users.
+
+OAuth scopes (Data Access)
+https://console.cloud.google.com/auth/scopes?project=youtube-project-519219
+
+Google APIs
+YouTube Data API v3 (channel details, content, and uploads)
+https://console.cloud.google.com/apis/library/youtube.googleapis.com?project=youtube-project-519219
+
+YouTube Analytics API (date-range reports and dashboard trends)
+https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com?project=youtube-project-519219
+
+Google Drive API (optional read-only queue previews across devices)
+https://console.cloud.google.com/apis/library/drive.googleapis.com?project=youtube-project-519219
+
+Connect Shorts Queue
+Open Settings in the live app, paste the public Client ID above, and select
+Connect YouTube. Check the displayed channel before uploading. Analytics is
+selected by default. Enable device sync only if you want it.
+
+Keep client secrets, credential JSON downloads, and OAuth tokens out of Git.
+The app uses only the public Client ID for configuration.

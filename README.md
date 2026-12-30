@@ -10,6 +10,8 @@ Create the public GitHub repository `lyonzheng/shorts-queue`. Push the reviewed 
 
 ## Configure Google Cloud
 
+See [GOOGLE-SETUP.txt](GOOGLE-SETUP.txt) for the public Client ID and project-specific Console links.
+
 1. Open [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com?project=youtube-project-519219) for `youtube-project-519219` and select **Enable** if needed.
 2. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview?project=youtube-project-519219). Complete **Branding** and **Audience** if prompted. For an external app in testing, add the Google account that manages the channel under **Audience → Test users**.
 3. Under **Data Access**, add `https://www.googleapis.com/auth/youtube.upload` for uploads and `https://www.googleapis.com/auth/youtube.readonly` to identify the signed-in YouTube channel.
