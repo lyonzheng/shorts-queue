@@ -6,7 +6,7 @@
 <title>Shorts Queue</title>
 <link rel="stylesheet" href="style.css?v=32">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=34" type="module"></script>
+<script src="app.js?v=35" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -89,6 +89,7 @@
 <button id="reopenFolder" type="button" hidden>Open saved folder</button>
 </div>
 <span id="folderStatus" class="muted" role="status"></span>
+<details id="folderSkipped" hidden><summary id="folderSkippedSummary"></summary><ul id="folderSkippedFiles"></ul></details>
 </div>
 <label>Choose videos<input id="files" type="file" accept="video/*,.mkv" multiple></label>
 </div>

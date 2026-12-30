@@ -502,23 +502,40 @@ function applySettings(clip, config, index, releaseIndex = index) {
   });
 }
 
-const isVideoFile = name => /\.(mp4|webm|mov|m4v|mkv|avi|mpeg|mpg|wmv)$/i.test(name);
+const videoExtension = /\.(mp4|webm|mov|m4v|mkv|avi|mpeg|mpg|wmv|flv|3gp|3gpp|3g2|mpeg4|mpegps|m1v|m2v|mts|m2ts|vob)$/i;
 
-async function importFiles(files) {
-  const selected = [...files].filter(file => file.size && isVideoFile(file.name));
+async function importFiles(files, folder = '', unreadable = []) {
+  const skipped = [...unreadable];
+  const selected = [];
+  for (const file of files) {
+    const path = file.webkitRelativePath || file.name;
+    if (!file.size) skipped.push({ path, reason: 'Empty file' });
+    else if (!file.type.startsWith('video/') && !videoExtension.test(file.name)) skipped.push({ path, reason: 'Unrecognized video format' });
+    else selected.push(file);
+  }
   selected.sort((a, b) => (a.webkitRelativePath || a.name)
     .localeCompare(b.webkitRelativePath || b.name, undefined, { numeric: true }));
+  if (folder) {
+    showFolderReport(folder, selected.length, skipped);
+    if (!selected.length) return;
+  }
   if (!selected.length) throw new Error('No supported video files were selected.');
   await exclusive(async () => {
-    const known = new Set(clips.map(clip => clip.key));
+    const known = new Map(clips.map(clip => [clip.key, clip]));
     const config = selected.some(file => !known.has(clipKey(file)) && !completed[clipKey(file)]) ? settings() : null;
     const additions = [];
+    let queued = 0;
+    let uploaded = 0;
     for (const file of selected) {
       const key = clipKey(file);
       fileMap.set(key, file);
-      if (completed[key]) continue;
-      if (known.has(key)) {
-        const existing = clips.find(item => item.key === key);
+      const existing = known.get(key);
+      if (completed[key] || existing?.videoId) {
+        uploaded++;
+        continue;
+      }
+      if (existing) {
+        queued++;
         if (!existing.date) existing.date = await fileDate(file);
         continue;
       }
@@ -526,29 +543,44 @@ async function importFiles(files) {
       const index = clips.length + additions.length;
       applySettings(clip, config, index, ui.continueDaily.checked ? additions.length : index);
       additions.push(clip);
-      known.add(key);
+      known.set(key, clip);
     }
     await save([...clips, ...additions]);
-    message('Selected ' + selected.length + ' video file(s). Previously uploaded files cleared from the queue stay excluded.');
+    const summary = additions.length + ' added · ' + queued + ' already queued · ' + uploaded + ' already uploaded';
+    if (folder) showFolderReport(folder, selected.length, skipped, summary);
+    message(selected.length + ' video(s) found. ' + summary + '.');
   });
-  return selected.length;
 }
 
-async function readFolder(directory, files, path = directory.name) {
+async function readFolder(directory, files, unreadable, path = directory.name) {
   for await (const entry of directory.values()) {
     const relativePath = path + '/' + entry.name;
-    if (entry.kind === 'directory') {
-      await readFolder(entry, files, relativePath);
-    } else if (isVideoFile(entry.name)) {
-      const file = await entry.getFile();
-      Object.defineProperty(file, 'webkitRelativePath', { value: relativePath });
-      files.push(file);
+    try {
+      if (entry.kind === 'directory') {
+        await readFolder(entry, files, unreadable, relativePath);
+      } else {
+        const file = await entry.getFile();
+        Object.defineProperty(file, 'webkitRelativePath', { value: relativePath });
+        files.push(file);
+      }
+    } catch {
+      unreadable.push({ path: relativePath, reason: entry.kind === 'directory' ? 'Could not read subfolder' : 'Could not read file' });
     }
   }
 }
 
-function showFolderCount(folder, count) {
-  ui.folderStatus.textContent = (folder ? folder + ' · ' : '') + count + (count === 1 ? ' video found' : ' videos found');
+function showFolderReport(folder, count, skipped, summary) {
+  ui.folderStatus.textContent = folder + ' · ' + count + (count === 1 ? ' video found' : ' videos found')
+    + (summary ? ' · ' + summary : '');
+  ui.folderSkipped.hidden = !skipped.length;
+  ui.folderSkippedSummary.textContent = skipped.length + ' skipped';
+  const list = document.createDocumentFragment();
+  for (const { path, reason } of skipped) {
+    const item = document.createElement('li');
+    item.textContent = path + ' · ' + reason;
+    list.append(item);
+  }
+  ui.folderSkippedFiles.replaceChildren(list);
 }
 
 async function openBatchFolder(action) {
@@ -560,9 +592,11 @@ async function openBatchFolder(action) {
     if (!directory) return;
     ui.reopenFolder.hidden = false;
     ui.folderStatus.textContent = 'Reading ' + directory.name + '…';
+    ui.folderSkipped.hidden = true;
     const files = [];
-    await readFolder(directory, files);
-    showFolderCount(directory.name, await importFiles(files));
+    const unreadable = [];
+    await readFolder(directory, files, unreadable);
+    await importFiles(files, directory.name, unreadable);
   } catch (error) {
     if (error.name === 'AbortError') return;
     ui.folderStatus.textContent = error.message;
@@ -1067,12 +1101,8 @@ for (const picker of [ui.folder, ui.files]) {
     const selected = [...picker.files];
     picker.value = '';
     if (!selected.length) return;
-    if (picker === ui.folder) ui.folderStatus.textContent = '';
-    const count = await importFiles(selected);
-    if (picker === ui.folder) {
-      const folder = selected[0].webkitRelativePath.split('/')[0];
-      showFolderCount(folder, count);
-    }
+    const folder = picker === ui.folder ? (selected[0].webkitRelativePath.split('/')[0] || 'Selected folder') : '';
+    await importFiles(selected, folder);
   });
 }
 ui.apply.onclick = attempt(() => exclusive(async () => {
