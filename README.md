@@ -24,7 +24,7 @@ Create the public GitHub repository `lyonzheng/shorts-queue`. Push the reviewed 
 - Keep the tab open while transferring files. **Pause after current chunk** stops at a request boundary. After a refresh or browser restart, reconnect and select the original files through the same picker and folder. File names, sizes, and modification timestamps identify the saved entries. The app keeps a local record of completed entries after you clear them from view.
 - If the connection drops or Google access expires, reconnect as needed and start again. The app checks the existing YouTube upload session before sending more bytes. If the session expires after a final chunk might have been accepted, check YouTube Studio for the clip. The app blocks automatic restart for that entry to avoid a duplicate.
 - If a scheduled release passes before transfer finishes, check Studio and review the queue. Scheduled release slots use Eastern Time.
-- Keep your browser site data intact while uploads are pending. Browser access tokens stay in memory. Resumable session links stay in local browser storage alongside the queue.
+- Keep your browser site data intact while uploads are pending. An unexpired access token is kept in the current tab session so a reload can restore the connection. Resumable session links stay in local browser storage alongside the queue.
 
 ## Troubleshooting
 
@@ -52,7 +52,7 @@ Channel data loads when requested and stays in memory. The calendar can display 
 
 Use **Move up**, **Move down**, **Sort pending uploads**, or **Reverse pending order** in the queue. Sort by embedded video creation date for supported MP4 and MOV files. Where it is missing, the browser supplies the file modification date. Re-select older queue items to read embedded dates for them. Started and completed entries keep their positions, and existing release dates stay with each clip. To assign new titles and release slots in the new order, review your batch settings and select **Apply to queue**.
 
-After a successful connection, the dashboard remembers the selected channel and offers a one-click reconnect. You can enter a Google account email in Settings as an optional account hint. Use **Switch account** to show the account picker again. Shorts Queue verifies the returned channel ID before reconnecting and keeps OAuth tokens in memory. Google requires a user action to obtain a fresh token after refresh or expiry and may show a consent prompt.
+After a successful connection, the dashboard remembers the selected channel and offers a one-click reconnect. You can enter a Google account email in Settings as an optional account hint. Use **Switch account** to show the account picker again. Shorts Queue verifies the returned channel ID before reconnecting and stores the current token only in the tab session. Reloading reuses an unexpired token and verifies the channel. Google requires a user action to obtain a fresh token after expiry and may show a consent prompt.
 
 ## Tab and device sync
 

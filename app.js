@@ -27,6 +27,7 @@ let writingQueue = false;
 let needsQueueRefresh = false;
 let refreshTimer;
 const queueEventKey = 'shorts-queue-change';
+const sessionKey = 'shorts-queue-oauth-session';
 const queueEvents = typeof BroadcastChannel === 'function' ? new BroadcastChannel(queueEventKey) : null;
 const deviceKey = 'shorts-queue-device';
 const deviceId = localStorage.getItem(deviceKey) || crypto.randomUUID();
@@ -315,7 +316,12 @@ async function importFiles(files) {
   });
 }
 
+function forgetSession() {
+  try { sessionStorage.removeItem(sessionKey); } catch {}
+}
+
 function expireConnection() {
+  forgetSession();
   clearTimeout(expiryTimer);
   accessToken = null;
   channel = null;
@@ -346,7 +352,8 @@ async function googleFetch(url, options = {}) {
 }
 
 async function checkConnectionOnReturn() {
-  if (!accessToken || !channel || connecting || running || checkingConnection || document.hidden) return;
+  if (connecting || running || checkingConnection || document.hidden) return;
+  if (!accessToken || !channel) return restoreConnection();
   if (Date.now() >= tokenExpiry) return expireConnection();
   if (Date.now() - lastYouTubeRequest < 5 * 60 * 1000) return;
   checkingConnection = true;
@@ -376,6 +383,53 @@ const youtubeScopes = [
   'https://www.googleapis.com/auth/youtube.readonly',
 ];
 
+async function fetchChannel() {
+  const response = await googleFetch('https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails,statistics&mine=true&maxResults=50');
+  if (!response.ok) throw await responseError(response);
+  const data = await response.json();
+  if (data.items?.length !== 1) throw new Error('Authorize an account with exactly one accessible YouTube channel.');
+  return data.items[0];
+}
+
+function activateChannel(item, analytics, driveSync) {
+  channel = {
+    id: item.id, title: item.snippet.title,
+    uploads: item.contentDetails?.relatedPlaylists?.uploads, stats: item.statistics, analytics, driveSync,
+  };
+  clearTimeout(expiryTimer);
+  expiryTimer = setTimeout(expireConnection, Math.max(0, tokenExpiry - Date.now()));
+  deviceSync.schedule();
+  ui.channel.textContent = 'Connected to ' + channel.title + ' (' + channel.id + ')';
+}
+
+async function restoreConnection() {
+  if (connecting || running || channel) return;
+  let saved;
+  try { saved = JSON.parse(sessionStorage.getItem(sessionKey)); } catch { forgetSession(); }
+  if (!saved) return;
+  if (!remembered || saved.clientId !== remembered.clientId || saved.channelId !== remembered.id ||
+      typeof saved.token !== 'string' || !saved.token || !Number.isFinite(saved.expiresAt) || saved.expiresAt <= Date.now()) {
+    return expireConnection();
+  }
+  connecting = true;
+  accessToken = saved.token;
+  tokenExpiry = saved.expiresAt;
+  ui.channel.textContent = 'Restoring YouTube connection…';
+  render();
+  try {
+    const item = await fetchChannel();
+    if (item.id !== saved.channelId || Date.now() >= tokenExpiry) return expireConnection();
+    activateChannel(item, saved.analytics === true, saved.driveSync === true);
+  } catch (error) {
+    accessToken = null;
+    ui.channel.textContent = 'Could not restore the session. Reconnect if this continues.';
+    ui.dashboardStatus.textContent = error.message;
+  } finally {
+    connecting = false;
+    render();
+  }
+}
+
 async function connect(switching = false) {
   if (connecting || running) return;
   const clientId = ui.client.value.trim();
@@ -389,6 +443,7 @@ async function connect(switching = false) {
   const returning = !switching && remembered && remembered.clientId === clientId;
   const hint = ui.loginHint.value.trim();
   connecting = true;
+  forgetSession();
   clearTimeout(expiryTimer);
   channel = null;
   accessToken = null;
@@ -403,7 +458,7 @@ async function connect(switching = false) {
         callback: result => result.error ? reject(new Error(result.error_description || result.error)) : resolve(result),
         error_callback: result => reject(new Error(result.message || result.type)),
       });
-            client.requestAccessToken({
+      client.requestAccessToken({
         prompt: returning ? '' : 'select_account',
         ...(returning && hint ? { hint } : {}),
       });
@@ -415,22 +470,20 @@ async function connect(switching = false) {
     const ttl = Number(token.expires_in) * 1000;
     if (!Number.isFinite(ttl) || ttl <= 0) throw new Error('Google did not return a valid access-token lifetime.');
     tokenExpiry = Date.now() + ttl;
-    const response = await googleFetch('https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails,statistics&mine=true&maxResults=50');
-    if (!response.ok) throw await responseError(response);
-    const data = await response.json();
-    if (data.items?.length !== 1) throw new Error('Authorize an account with exactly one accessible YouTube channel.');
-    const [item] = data.items;
+    const item = await fetchChannel();
     if (returning && item.id !== remembered.id) {
       throw new Error('Google returned a different channel. Use Switch account and choose ' + remembered.title + '.');
     }
-    channel = { id: item.id, title: item.snippet.title, uploads: item.contentDetails?.relatedPlaylists?.uploads, stats: item.statistics, analytics, driveSync: syncEnabled };
+    activateChannel(item, analytics, syncEnabled);
     if (switching && remembered?.id !== channel.id && hint === remembered?.hint) ui.loginHint.value = '';
     remembered = { id: channel.id, title: channel.title, clientId, hint: ui.loginHint.value.trim(), analytics, driveSync: syncEnabled };
     localStorage.setItem('shorts-client-id', clientId);
     localStorage.setItem('shorts-last-channel', JSON.stringify(remembered));
-    expiryTimer = setTimeout(expireConnection, Math.max(0, tokenExpiry - Date.now()));
-    deviceSync.schedule();
-    ui.channel.textContent = 'Connected to ' + channel.title + ' (' + channel.id + ')';
+    try {
+      sessionStorage.setItem(sessionKey, JSON.stringify({
+        token: accessToken, expiresAt: tokenExpiry, channelId: channel.id, clientId, analytics, driveSync: syncEnabled,
+      }));
+    } catch {}
     document.querySelector('[data-view="dashboard-view"]').click();
   } catch (error) {
     accessToken = null;
@@ -641,6 +694,8 @@ try {
   ui.start.disabled = true;
 }
 
+
+void restoreConnection();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {
