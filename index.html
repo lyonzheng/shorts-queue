@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shorts Queue</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=15">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=14" type="module"></script>
+<script src="app.js?v=15" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> Shorts Queue</div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -112,6 +112,27 @@
 <div class="fields"><label>Search loaded videos<input id="contentSearch" type="search"></label><label>Visibility<select id="contentFilter"><option value="">All</option><option>Public</option><option>Private</option><option>Scheduled</option><option>Unlisted</option></select></label></div>
 <p id="contentStatus" role="status"></p>
 <div class="table"><table><thead><tr><th>Title</th><th>Visibility</th><th>Date</th><th>Lifetime views</th><th>Likes</th><th>Comments</th></tr></thead><tbody id="contentRows"></tbody></table></div>
+</section>
+<section id="video-view" hidden aria-labelledby="videoTitle">
+<button class="text-button" data-go="content-view">Back to content</button>
+<h1 id="videoTitle" tabindex="-1">Video details</h1>
+<p id="videoStatus" role="status"></p>
+<button id="videoConnect" hidden>Connect YouTube</button>
+<button id="videoRetry" hidden>Retry</button>
+<div id="videoDetails" hidden>
+<div class="actions video-meta"><strong id="videoVisibility"></strong><time id="videoDate"></time></div>
+<div id="videoPreview" class="video-preview"></div>
+<div class="stats">
+<div><span>Lifetime views</span><strong id="videoViews"></strong></div>
+<div><span>Likes</span><strong id="videoLikes"></strong></div>
+<div><span>Comments</span><strong id="videoComments"></strong></div>
+</div>
+<div id="videoDescriptionBlock" hidden><h2>Description</h2><p id="videoDescription"></p></div>
+<div class="actions">
+<a id="videoWatch" target="_blank" rel="noopener">Watch on YouTube</a>
+<a id="videoEdit" target="_blank" rel="noopener">Edit in YouTube Studio</a>
+</div>
+</div>
 </section>
 <section id="analytics-view" hidden aria-labelledby="analytics-title">
 <h2 id="analytics-title">Channel analytics</h2>

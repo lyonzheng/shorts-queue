@@ -38,11 +38,12 @@ function element(tag, content) {
   return node;
 }
 
-function studioLink(id, title) {
+const videoIdPattern = /^[\w-]{11}$/;
+const videoPageHash = id => '#video/' + encodeURIComponent(id);
+
+export function videoPageLink(id, title) {
   const link = element('a', title);
-  link.href = 'https://studio.youtube.com/video/' + encodeURIComponent(id) + '/edit';
-  link.target = '_blank';
-  link.rel = 'noopener';
+  link.href = videoPageHash(id);
   return link;
 }
 
@@ -57,14 +58,14 @@ function tableRow(body, values) {
 
 function videoId(input) {
   const value = input.trim();
-  if (/^[\w-]{11}$/.test(value)) return value;
+  if (videoIdPattern.test(value)) return value;
   try {
     const url = new URL(value);
     const parts = url.pathname.split('/');
     const id = url.hostname === 'youtu.be' ? parts[1]
       : ['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(url.hostname)
         ? url.searchParams.get('v') || (parts[1] === 'shorts' ? parts[2] : '') : '';
-    if (/^[\w-]{11}$/.test(id)) return id;
+    if (videoIdPattern.test(id)) return id;
   } catch {}
   throw new Error('Enter a YouTube video ID, watch link, or Shorts link.');
 }
@@ -82,7 +83,12 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   let dailyReport;
   let analyticsChannel;
   let analyticsRequest;
+  let activeVideoId;
+  let videoRequest;
   const tabs = document.querySelectorAll('[data-view]');
+  const viewsByRoute = new Map(Array.from(tabs, tab => [
+    tab.dataset.view.replace(/-view$/, ''), tab.dataset.view,
+  ]));
 
   function resetChannel() {
     const id = currentChannel()?.id;
@@ -130,7 +136,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       const list = element('ul');
       for (const item of (entries.get(day.toISOString().slice(0, 10)) || []).sort((a, b) => a.at.localeCompare(b.at))) {
         const row = element('li');
-        row.append(item.id ? studioLink(item.id, item.title) : element('span', item.title));
+        row.append(item.id ? videoPageLink(item.id, item.title) : element('span', item.title));
         row.append(element('small', easternClock(item.at).slice(11) + ' · ' + item.state));
         list.append(row);
       }
@@ -156,6 +162,79 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     return data.items || [];
   }
 
+  async function renderVideo() {
+    if (ui['video-view'].hidden) return;
+    const id = activeVideoId;
+    const channel = currentChannel();
+    if (videoRequest && videoRequest.id === id && videoRequest.channel === channel) return;
+    const job = { id, channel };
+    videoRequest = job;
+    ui.videoTitle.textContent = 'Video details';
+    document.title = 'Video details · Shorts Queue';
+    ui.videoDetails.hidden = ui.videoConnect.hidden = ui.videoRetry.hidden = true;
+    ui.videoPreview.replaceChildren();
+    if (!videoIdPattern.test(id)) {
+      ui.videoStatus.textContent = 'This link doesn’t contain a valid YouTube video ID.';
+      return;
+    }
+    if (!channel) {
+      ui.videoStatus.textContent = 'Connect your YouTube account to see this video’s details.';
+      ui.videoConnect.hidden = false;
+      return;
+    }
+    ui.videoStatus.textContent = 'Loading video details…';
+    try {
+      const [video] = await videoDetails([id]);
+      if (videoRequest !== job || currentChannel() !== channel) return;
+      if (!video) {
+        ui.videoStatus.textContent = 'YouTube couldn’t find this video for the connected account.';
+        return;
+      }
+      const { snippet, status, statistics } = video;
+      ui.videoTitle.textContent = snippet.title;
+      document.title = snippet.title + ' · Shorts Queue';
+      ui.videoVisibility.textContent = visibility(video);
+      const date = status.publishAt || snippet.publishedAt;
+      ui.videoDate.hidden = !date;
+      if (date) {
+        ui.videoDate.dateTime = date;
+        ui.videoDate.textContent = easternClock(date).replace('T', ' ') + ' ET';
+      }
+      ui.videoViews.textContent = number(statistics?.viewCount);
+      ui.videoLikes.textContent = number(statistics?.likeCount);
+      ui.videoComments.textContent = number(statistics?.commentCount);
+      ui.videoDescription.textContent = snippet.description || '';
+      ui.videoDescriptionBlock.hidden = !snippet.description;
+      ui.videoEdit.hidden = snippet.channelId !== channel.id;
+      ui.videoEdit.href = 'https://studio.youtube.com/video/' + encodeURIComponent(id) + '/edit';
+      const watchable = ['public', 'unlisted'].includes(status.privacyStatus);
+      ui.videoWatch.hidden = !watchable;
+      ui.videoWatch.href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(id);
+      const image = safeThumbnail(video);
+      if (image) ui.videoPreview.append(image);
+      if (watchable && status.embeddable) {
+        const play = element('button', 'Load YouTube player');
+        play.type = 'button';
+        play.onclick = () => {
+          const player = element('iframe');
+          player.src = 'https://www.youtube.com/embed/' + encodeURIComponent(id);
+          player.title = snippet.title;
+          player.allowFullscreen = true;
+          player.referrerPolicy = 'strict-origin-when-cross-origin';
+          ui.videoPreview.replaceChildren(player);
+          player.focus();
+        };
+        ui.videoPreview.append(play);
+      }
+      ui.videoDetails.hidden = false;
+      ui.videoStatus.textContent = '';
+    } catch (error) {
+      if (videoRequest !== job || currentChannel() !== channel) return;
+      ui.videoStatus.textContent = error.message;
+      ui.videoRetry.hidden = false;
+    }
+  }
+
   function renderContent() {
     const query = ui.contentSearch.value.trim().toLowerCase();
     const filter = ui.contentFilter.value;
@@ -164,7 +243,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       const state = visibility(video);
       if ((filter && state !== filter) || !video.snippet.title.toLowerCase().includes(query)) continue;
       tableRow(ui.contentRows, [
-        studioLink(video.id, video.snippet.title), state,
+        videoPageLink(video.id, video.snippet.title), state,
         easternClock(video.status.publishAt || video.snippet.publishedAt).replace('T', ' '),
         number(video.statistics?.viewCount), number(video.statistics?.likeCount), number(video.statistics?.commentCount),
       ]);
@@ -294,7 +373,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       const details = await videoDetails(rows.map(row => row[0]));
       if (currentChannel() !== channel) return;
       const titles = new Map(details.map(video => [video.id, video.snippet.title]));
-      for (const [id, ...data] of rows) tableRow(ui.analyticsRows, [studioLink(id, titles.get(id) || id), ...data.map(number)]);
+      for (const [id, ...data] of rows) tableRow(ui.analyticsRows, [videoPageLink(id, titles.get(id) || id), ...data.map(number)]);
     }
     const unavailable = [daily.status === 'rejected' && 'daily CSV', top.status === 'rejected' && 'top videos'].filter(Boolean);
     ui.analyticsStatus.textContent = (values ? params.startDate + ' to ' + params.endDate + '. Recent data may lag.' : 'No totals for this period.')
@@ -339,7 +418,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       const card = element('article');
       card.className = 'comment';
       card.append(element('strong', comment.authorDisplayName), element('p', comment.textDisplay));
-      if (item.snippet.videoId) card.append(studioLink(item.snippet.videoId, 'Open video in Studio'));
+      if (item.snippet.videoId) card.append(videoPageLink(item.snippet.videoId, 'View video details'));
       ui.commentRows.append(card);
     }
     commentTarget = target;
@@ -388,7 +467,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       for (const item of [...rows].sort((a, b) => a.release.localeCompare(b.release)).slice(0, 5)) {
         const row = element('li');
         const id = item.videoId || item.id;
-        row.append(id ? studioLink(id, item.title) : element('span', item.title));
+        row.append(id ? videoPageLink(id, item.title) : element('span', item.title));
         row.append(element('small', easternClock(item.release).replace('T', ' ')));
         list.append(row);
       }
@@ -434,7 +513,8 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   function safeThumbnail(video) {
     const address = video.snippet.thumbnails?.medium?.url || video.snippet.thumbnails?.default?.url;
     if (!address) return;
-    const url = new URL(address);
+    let url;
+    try { url = new URL(address); } catch { return; }
     if (url.protocol !== 'https:' || !['i.ytimg.com', 'img.youtube.com'].includes(url.hostname)) return;
     const image = element('img');
     image.src = url.href;
@@ -453,7 +533,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     if (image) ui.latestUpload.append(image);
     const status = latest.status.uploadStatus;
     const state = status && status !== 'processed' ? visibility(latest) + ' · ' + status : visibility(latest);
-    ui.latestUpload.append(studioLink(latest.id, latest.snippet.title), element('p', state));
+    ui.latestUpload.append(videoPageLink(latest.id, latest.snippet.title), element('p', state));
     const counters = element('div');
     counters.className = 'dashboard-metrics';
     for (const [label, key] of [['Views', 'viewCount'], ['Likes', 'likeCount'], ['Comments', 'commentCount']]) {
@@ -541,7 +621,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       const id = item.snippet.videoId;
       const row = element('li');
       row.append(element('strong', comment.authorDisplayName), element('p', comment.textDisplay));
-      if (id) row.append(studioLink(id, videos.get(id)?.snippet.title || titles.get(id) || 'Open in Studio'));
+      if (id) row.append(videoPageLink(id, videos.get(id)?.snippet.title || titles.get(id) || 'View video details'));
       list.append(row);
     }
     ui.dashboardComments.replaceChildren(list);
@@ -589,12 +669,25 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     }
   }
 
-  function showView(view) {
+  function showView(view, id) {
+    const wasVideo = !ui['video-view'].hidden;
+    const isVideo = view === 'video-view';
+    if (wasVideo && !isVideo) {
+      videoRequest = null;
+      ui.videoPreview.replaceChildren();
+      document.title = 'Shorts Queue';
+    }
     for (const tab of tabs) {
       const selected = tab.dataset.view === view;
       if (selected) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
       ui[tab.dataset.view].hidden = !selected;
+    }
+    ui['video-view'].hidden = !isVideo;
+    if (isVideo) {
+      activeVideoId = id;
+      void renderVideo();
+      ui.videoTitle.focus();
     }
     if (view === 'calendar-view') renderCalendar();
     if (view === 'content-view') void loadHistory();
@@ -602,12 +695,31 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     if (view === 'dashboard-view') renderOverview();
   }
 
-  for (const button of tabs) button.onclick = () => showView(button.dataset.view);
-  for (const button of document.querySelectorAll('[data-go]')) button.onclick = () => showView(button.dataset.go);
+  function showRoute() {
+    const [route] = location.hash.slice(1).split('?');
+    if (route.startsWith('video/')) showView('video-view', route.slice('video/'.length));
+    else showView(viewsByRoute.get(route) || 'dashboard-view');
+  }
+
+  function navigate(hash) {
+    if (location.hash !== hash) history.pushState(null, '', hash);
+    showRoute();
+  }
+
+  for (const button of tabs) button.onclick = () => navigate('#' + button.dataset.view.replace(/-view$/, ''));
+  for (const button of document.querySelectorAll('[data-go]')) {
+    button.onclick = () => navigate('#' + button.dataset.go.replace(/-view$/, ''));
+  }
+  window.addEventListener('hashchange', showRoute);
+  ui.videoConnect.onclick = () => navigate('#settings?video=' + activeVideoId);
+  ui.videoRetry.onclick = () => {
+    videoRequest = null;
+    return renderVideo();
+  };
   ui.dashboardRefresh.onclick = refreshOverview;
   ui.dashboardPause.onclick = () => ui.pause.click();
   ui.dashboardResume.onclick = () => {
-    showView('queue-view');
+    navigate('#queue');
     ui.start.click();
   };
   ui.prevMonth.onclick = () => changeMonth(-1);
@@ -648,9 +760,18 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  return () => {
-    renderCalendar();
-    renderOverview();
-    if (!ui['analytics-view'].hidden && analyticsChannel !== currentChannel()) void refreshAnalytics();
+  if (location.hash) showRoute();
+  return {
+    render() {
+      renderCalendar();
+      renderOverview();
+      if (!ui['analytics-view'].hidden && analyticsChannel !== currentChannel()) void refreshAnalytics();
+      void renderVideo();
+    },
+    afterConnect() {
+      const [route, query] = location.hash.slice(1).split('?');
+      const id = new URLSearchParams(query).get('video');
+      navigate(route === 'settings' && id && videoIdPattern.test(id) ? videoPageHash(id) : '#dashboard');
+    },
   };
 }

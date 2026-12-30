@@ -65,6 +65,12 @@ main{max-width:1390px;width:100%;padding:24px clamp(14px,3vw,40px) 48px;margin:0
 .card-content{flex:1;min-width:0;overflow-wrap:anywhere}
 .text-button{align-self:flex-start;background:transparent;color:#aed0ff;border-color:transparent;padding-left:0}
 .latest-preview{display:block;max-height:200px;width:100%;object-fit:contain;background:#111216;border-radius:8px;margin:0 0 12px}
+#videoTitle,#videoDescription{overflow-wrap:anywhere}
+#videoDescription{white-space:pre-wrap}
+.video-meta{margin-bottom:14px;color:#b6becb}
+.video-preview{max-width:680px}
+.video-preview .latest-preview{max-height:320px}
+.video-preview iframe{display:block;width:100%;aspect-ratio:16/9;min-height:200px;border:0;border-radius:8px;background:#111216}
 .dashboard-list{padding:0;margin:0 0 12px;list-style:none}
 .dashboard-list li{padding:8px 0;border-bottom:1px solid #363940}
 .dashboard-list small{display:block;color:#b6becb}

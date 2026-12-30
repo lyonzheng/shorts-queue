@@ -1,5 +1,5 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, releaseAt } from './dashboard.mjs?v=14';
+import { dashboard, releaseAt, videoPageLink } from './dashboard.mjs?v=15';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, reorderPending, fileDate } from './queue.mjs';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
@@ -49,7 +49,7 @@ const deviceSync = driveQueueSync({
   status: text => { ui.deviceStatus.textContent = text; },
 });
 
-const renderDashboard = dashboard(ui, {
+const { render: renderDashboard, afterConnect: showConnectedView } = dashboard(ui, {
   currentClips: () => clips,
   currentChannel: () => channel,
   uploadState: () => ({ running, paused, activeClip }),
@@ -240,11 +240,8 @@ function render() {
     row.insertCell().textContent = clip.release ? new Date(clip.release).toLocaleString() : 'Private';
     const state = row.insertCell();
     if (clip.videoId) {
-      const link = document.createElement('a');
-      link.href = 'https://studio.youtube.com/video/' + encodeURIComponent(clip.videoId) + '/edit';
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.textContent = 'Uploaded';
+      const link = videoPageLink(clip.videoId, 'Uploaded');
+      link.setAttribute('aria-label', 'View video details for ' + clip.title);
       state.append(link);
     } else {
       state.textContent = clip.note || (fileMap.has(clip.key) ? 'Ready' : 'Re-select file');
@@ -521,7 +518,7 @@ async function connect(switching = false) {
     };
     try { sessionStorage.setItem(sessionKey, JSON.stringify(session)); } catch {}
     try { await storage('readwrite', store => store.put(session, sessionKey)); } catch {}
-    document.querySelector('[data-view="dashboard-view"]').click();
+    showConnectedView();
   } catch (error) {
     accessToken = null;
     channel = null;
