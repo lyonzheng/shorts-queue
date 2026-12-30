@@ -30,6 +30,8 @@ let needsQueueRefresh = false;
 let refreshTimer;
 const queueEventKey = 'shorts-queue-change';
 const sessionKey = 'shorts-queue-oauth-session';
+const batchSettingsKey = 'shorts-queue-batch-settings';
+const batchFields = [ui.template, ui.mode, ui.first, ui.interval, ui.audience, ui.description];
 const queueEvents = typeof BroadcastChannel === 'function' ? new BroadcastChannel(queueEventKey) : null;
 const deviceKey = 'shorts-queue-device';
 const deviceId = localStorage.getItem(deviceKey) || crypto.randomUUID();
@@ -807,6 +809,15 @@ ui.reverseQueue.onclick = attempt(() => exclusive(async () => {
   message('Pending upload order reversed.');
 }));
 ui.mode.onchange = () => { ui.schedule.hidden = ui.mode.value !== 'schedule'; };
+ui.saveBatch.onclick = () => {
+  try {
+    const saved = Object.fromEntries(batchFields.map(field => [field.id, field.value]));
+    localStorage.setItem(batchSettingsKey, JSON.stringify(saved));
+    ui.batchStatus.textContent = 'Batch settings saved in this browser.';
+  } catch {
+    ui.batchStatus.textContent = 'Could not save batch settings in this browser.';
+  }
+};
 for (const picker of [ui.folder, ui.files]) {
   picker.onchange = attempt(async () => {
     const selected = [...picker.files];
@@ -835,6 +846,19 @@ ui.pause.onclick = () => {
   message('Pausing after the current request…');
   renderDashboard();
 };
+
+try {
+  const saved = JSON.parse(localStorage.getItem(batchSettingsKey));
+  for (const field of batchFields) {
+    const value = saved?.[field.id];
+    if (typeof value !== 'string') continue;
+    if (field.options && !Array.from(field.options).some(option => option.value === value)) continue;
+    field.value = value;
+  }
+  ui.mode.onchange();
+} catch {
+  ui.batchStatus.textContent = 'Could not load saved batch settings.';
+}
 
 try {
   ui.client.value = localStorage.getItem('shorts-client-id') || ui.client.defaultValue;
