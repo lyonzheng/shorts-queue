@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shorts Queue</title>
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=15" type="module"></script>
+<script src="app.js?v=16" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> Shorts Queue</div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -120,7 +120,31 @@
 <button id="videoConnect" hidden>Connect YouTube</button>
 <button id="videoRetry" hidden>Retry</button>
 <div id="videoDetails" hidden>
-<div class="actions video-meta"><strong id="videoVisibility"></strong><time id="videoDate"></time></div>
+<div class="actions video-meta"><strong id="videoVisibility"></strong><time id="videoDate"></time><span id="videoDuration" hidden></span></div>
+<section class="retention-panel" aria-labelledby="retention-title">
+<div class="bar">
+<h2 id="retention-title">Audience retention</h2>
+<div class="actions">
+<label>Period<select id="retentionPeriod" disabled><option value="7">Last 7 days</option><option value="28" selected>Last 28 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option><option value="published">Since published</option></select></label>
+<button id="retentionRefresh" type="button" disabled>Refresh report</button>
+</div>
+</div>
+<p id="retentionStatus" role="status"></p>
+<button id="retentionConnect" type="button" hidden>Open YouTube settings</button>
+<div id="retentionMetrics" class="stats" hidden>
+<div><span>Average percentage viewed</span><strong id="retentionAverage"></strong></div>
+<div><span>Average view duration</span><strong id="retentionDuration"></strong></div>
+<div><span>Watch time</span><strong id="retentionWatchTime"></strong></div>
+<div><span>Engaged views</span><strong id="retentionEngagedViews"></strong></div>
+</div>
+<p id="retentionSummaryNote" class="muted" role="status"></p>
+<div id="retentionPlot" hidden>
+<canvas id="retentionChart" role="img" aria-label="Audience watch ratio across the video"></canvas>
+<div class="retention-scrubber"><label for="retentionPosition">Video position</label><p id="retentionReadout"></p></div>
+<input id="retentionPosition" type="range" min="0" value="0">
+<p class="muted">Replays can push a segment above 100%.</p>
+</div>
+</section>
 <div id="videoPreview" class="video-preview"></div>
 <div class="stats">
 <div><span>Lifetime views</span><strong id="videoViews"></strong></div>

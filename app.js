@@ -1,5 +1,5 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, releaseAt, videoPageLink } from './dashboard.mjs?v=15';
+import { dashboard, releaseAt, videoPageLink } from './dashboard.mjs?v=16';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, reorderPending, fileDate } from './queue.mjs';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));

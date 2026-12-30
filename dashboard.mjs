@@ -1,3 +1,5 @@
+import { durationSeconds, formatDuration, videoRetention } from './video-retention.mjs?v=16';
+
 const eastern = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -41,9 +43,30 @@ function element(tag, content) {
 const videoIdPattern = /^[\w-]{11}$/;
 const videoPageHash = id => '#video/' + encodeURIComponent(id);
 
-export function videoPageLink(id, title) {
+function safeThumbnail(video, className = 'latest-preview') {
+  const thumbnails = video?.snippet?.thumbnails;
+  const address = thumbnails?.medium?.url || thumbnails?.default?.url;
+  if (!address) return;
+  let url;
+  try { url = new URL(address); } catch { return; }
+  if (url.protocol !== 'https:' || !['i.ytimg.com', 'img.youtube.com'].includes(url.hostname)) return;
+  const image = element('img');
+  image.alt = '';
+  image.className = className;
+  image.loading = 'lazy';
+  image.onerror = () => image.remove();
+  image.src = url.href;
+  return image;
+}
+
+export function videoPageLink(id, title, video) {
   const link = element('a', title);
   link.href = videoPageHash(id);
+  const thumbnail = safeThumbnail(video, 'video-row-thumbnail');
+  if (thumbnail) {
+    link.className = 'video-row-link';
+    link.replaceChildren(thumbnail, element('span', title));
+  }
   return link;
 }
 
@@ -85,6 +108,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   let analyticsRequest;
   let activeVideoId;
   let videoRequest;
+  const retention = videoRetention(ui, request);
   const tabs = document.querySelectorAll('[data-view]');
   const viewsByRoute = new Map(Array.from(tabs, tab => [
     tab.dataset.view.replace(/-view$/, ''), tab.dataset.view,
@@ -156,9 +180,10 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     return request('https://www.googleapis.com/youtube/v3/' + method + '?' + new URLSearchParams(params));
   }
 
-  async function videoDetails(ids) {
+  async function videoDetails(ids, includeDuration = false) {
     if (!ids.length) return [];
-    const data = await api('videos', { part: 'snippet,status,statistics', id: ids.join(',') });
+    const part = 'snippet,status,statistics' + (includeDuration ? ',contentDetails' : '');
+    const data = await api('videos', { part, id: ids.join(',') });
     return data.items || [];
   }
 
@@ -169,6 +194,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     if (videoRequest && videoRequest.id === id && videoRequest.channel === channel) return;
     const job = { id, channel };
     videoRequest = job;
+    retention.reset();
     ui.videoTitle.textContent = 'Video details';
     document.title = 'Video details · Shorts Queue';
     ui.videoDetails.hidden = ui.videoConnect.hidden = ui.videoRetry.hidden = true;
@@ -184,8 +210,9 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     }
     ui.videoStatus.textContent = 'Loading video details…';
     try {
-      const [video] = await videoDetails([id]);
-      if (videoRequest !== job || currentChannel() !== channel) return;
+      const [video] = await videoDetails([id], true);
+      const isCurrent = () => videoRequest === job && currentChannel() === channel;
+      if (!isCurrent()) return;
       if (!video) {
         ui.videoStatus.textContent = 'YouTube couldn’t find this video for the connected account.';
         return;
@@ -195,6 +222,9 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       document.title = snippet.title + ' · Shorts Queue';
       ui.videoVisibility.textContent = visibility(video);
       const date = status.publishAt || snippet.publishedAt;
+      const duration = durationSeconds(video.contentDetails?.duration);
+      ui.videoDuration.hidden = !duration;
+      ui.videoDuration.textContent = duration ? formatDuration(duration) : '';
       ui.videoDate.hidden = !date;
       if (date) {
         ui.videoDate.dateTime = date;
@@ -228,6 +258,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       }
       ui.videoDetails.hidden = false;
       ui.videoStatus.textContent = '';
+      retention.show(video, channel, isCurrent);
     } catch (error) {
       if (videoRequest !== job || currentChannel() !== channel) return;
       ui.videoStatus.textContent = error.message;
@@ -243,7 +274,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       const state = visibility(video);
       if ((filter && state !== filter) || !video.snippet.title.toLowerCase().includes(query)) continue;
       tableRow(ui.contentRows, [
-        videoPageLink(video.id, video.snippet.title), state,
+        videoPageLink(video.id, video.snippet.title, video), state,
         easternClock(video.status.publishAt || video.snippet.publishedAt).replace('T', ' '),
         number(video.statistics?.viewCount), number(video.statistics?.likeCount), number(video.statistics?.commentCount),
       ]);
@@ -372,8 +403,11 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       const rows = top.value.rows;
       const details = await videoDetails(rows.map(row => row[0]));
       if (currentChannel() !== channel) return;
-      const titles = new Map(details.map(video => [video.id, video.snippet.title]));
-      for (const [id, ...data] of rows) tableRow(ui.analyticsRows, [videoPageLink(id, titles.get(id) || id), ...data.map(number)]);
+      const detailsById = new Map(details.map(video => [video.id, video]));
+      for (const [id, ...data] of rows) {
+        const video = detailsById.get(id);
+        tableRow(ui.analyticsRows, [videoPageLink(id, video?.snippet.title || id, video), ...data.map(number)]);
+      }
     }
     const unavailable = [daily.status === 'rejected' && 'daily CSV', top.status === 'rejected' && 'top videos'].filter(Boolean);
     ui.analyticsStatus.textContent = (values ? params.startDate + ' to ' + params.endDate + '. Recent data may lag.' : 'No totals for this period.')
@@ -508,19 +542,6 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       }
       if (current.note) ui.dashboardQueue.append(element('p', current.note));
     }
-  }
-
-  function safeThumbnail(video) {
-    const address = video.snippet.thumbnails?.medium?.url || video.snippet.thumbnails?.default?.url;
-    if (!address) return;
-    let url;
-    try { url = new URL(address); } catch { return; }
-    if (url.protocol !== 'https:' || !['i.ytimg.com', 'img.youtube.com'].includes(url.hostname)) return;
-    const image = element('img');
-    image.src = url.href;
-    image.alt = '';
-    image.className = 'latest-preview';
-    return image;
   }
 
   function renderLatest() {
@@ -674,6 +695,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     const isVideo = view === 'video-view';
     if (wasVideo && !isVideo) {
       videoRequest = null;
+      retention.reset();
       ui.videoPreview.replaceChildren();
       document.title = 'Shorts Queue';
     }
@@ -711,7 +733,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     button.onclick = () => navigate('#' + button.dataset.go.replace(/-view$/, ''));
   }
   window.addEventListener('hashchange', showRoute);
-  ui.videoConnect.onclick = () => navigate('#settings?video=' + activeVideoId);
+  ui.videoConnect.onclick = ui.retentionConnect.onclick = () => navigate('#settings?video=' + activeVideoId);
   ui.videoRetry.onclick = () => {
     videoRequest = null;
     return renderVideo();

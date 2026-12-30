@@ -25,6 +25,9 @@ table{border-collapse:collapse;width:100%;min-width:680px;text-align:left}
 th,td{border-bottom:1px solid #383e49;padding:10px;overflow-wrap:anywhere}
 td:nth-child(2){min-width:210px}
 a{color:#a5e4cd}
+.video-row-link{display:inline-flex;align-items:center;gap:10px;max-width:100%}
+.video-row-thumbnail{width:84px;height:48px;flex:none;object-fit:cover;background:#111316;border-radius:5px}
+.video-row-link span{min-width:0;overflow-wrap:anywhere}
 progress{display:block;width:100%;accent-color:#a5e4cd}
 
 .tabs{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0 8px}
@@ -68,6 +71,16 @@ main{max-width:1390px;width:100%;padding:24px clamp(14px,3vw,40px) 48px;margin:0
 #videoTitle,#videoDescription{overflow-wrap:anywhere}
 #videoDescription{white-space:pre-wrap}
 .video-meta{margin-bottom:14px;color:#b6becb}
+.retention-panel{background:#171a1f}
+.retention-panel .bar{align-items:center}
+.retention-panel h2{margin:0}
+.retention-panel .stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+#retentionChart{display:block;width:100%;height:clamp(195px,36vw,295px)}
+.retention-scrubber{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+#retentionReadout{margin:0;font-size:.9rem;font-variant-numeric:tabular-nums}
+#retentionPosition{accent-color:#a5e4cd;padding:0}
+#retentionStatus{margin-top:12px}
+#retentionSummaryNote:empty{display:none}
 .video-preview{max-width:680px}
 .video-preview .latest-preview{max-height:320px}
 .video-preview iframe{display:block;width:100%;aspect-ratio:16/9;min-height:200px;border:0;border-radius:8px;background:#111216}
