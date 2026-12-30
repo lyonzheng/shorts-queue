@@ -6,7 +6,7 @@
 <title>Shorts Queue</title>
 <link rel="stylesheet" href="style.css?v=19">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=24" type="module"></script>
+<script src="app.js?v=25" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -75,7 +75,14 @@
 <section aria-labelledby="batch-title">
 <h2 id="batch-title">Batch settings</h2>
 <div class="fields file-pickers">
-<label id="folderField">Choose folder<input id="folder" type="file" webkitdirectory multiple aria-describedby="folderStatus"><span id="folderStatus" class="muted" role="status"></span></label>
+<div id="folderField">
+<label id="folderPicker">Choose folder<input id="folder" type="file" webkitdirectory multiple aria-describedby="folderStatus"></label>
+<div id="rememberedFolderPicker" class="actions" hidden>
+<button id="chooseFolder" type="button" aria-describedby="folderStatus">Choose folder</button>
+<button id="reopenFolder" type="button" hidden>Open saved folder</button>
+</div>
+<span id="folderStatus" class="muted" role="status"></span>
+</div>
 <label>Choose videos<input id="files" type="file" accept="video/*,.mkv" multiple></label>
 </div>
 <details id="batchOptions" class="batch-options" open><summary>Batch options</summary>

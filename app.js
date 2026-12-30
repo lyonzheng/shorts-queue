@@ -32,7 +32,11 @@ let refreshTimer;
 const queueEventKey = 'shorts-queue-change';
 const sessionKey = 'shorts-queue-oauth-session';
 const batchSettingsKey = 'shorts-queue-batch-settings';
+const folderKey = 'shorts-queue-batch-folder';
 const batchFields = [ui.template, ui.mode, ui.first, ui.interval, ui.audience, ui.description];
+const canRememberFolder = typeof window.showDirectoryPicker === 'function';
+let savedFolder;
+let loadingFolder = false;
 const queueEvents = typeof BroadcastChannel === 'function' ? new BroadcastChannel(queueEventKey) : null;
 const deviceKey = 'shorts-queue-device';
 const deviceId = localStorage.getItem(deviceKey) || crypto.randomUUID();
@@ -254,8 +258,9 @@ document.addEventListener('visibilitychange', updateTokenClock);
 function render() {
   updateTokenClock();
   ui.count.textContent = clips.filter(clip => clip.videoId).length + ' / ' + clips.length + ' uploaded';
-  ui.start.disabled = running || !channel || !clips.some(clip => !clip.videoId);
+  ui.start.disabled = running || loadingFolder || !channel || !clips.some(clip => !clip.videoId);
   ui.pause.disabled = !running || paused;
+  ui.chooseFolder.disabled = ui.reopenFolder.disabled = running || loadingFolder;
   for (const input of [ui.files, ui.folder, ui.apply, ui.prune, ui.sortQueue, ui.reverseQueue, ui.queueOrder]) {
     input.disabled = running;
   }
@@ -384,8 +389,10 @@ function applySettings(clip, config, index, releaseIndex = index) {
   });
 }
 
+const isVideoFile = name => /\.(mp4|webm|mov|m4v|mkv|avi|mpeg|mpg|wmv)$/i.test(name);
+
 async function importFiles(files) {
-  const selected = [...files].filter(file => file.size && /\.(mp4|webm|mov|m4v|mkv|avi|mpeg|mpg|wmv)$/i.test(file.name));
+  const selected = [...files].filter(file => file.size && isVideoFile(file.name));
   selected.sort((a, b) => (a.webkitRelativePath || a.name)
     .localeCompare(b.webkitRelativePath || b.name, undefined, { numeric: true }));
   if (!selected.length) throw new Error('No supported video files were selected.');
@@ -412,6 +419,44 @@ async function importFiles(files) {
     message('Selected ' + selected.length + ' video file(s). Previously uploaded files cleared from the queue stay excluded.');
   });
   return selected.length;
+}
+
+async function readFolder(directory, files, path = directory.name) {
+  for await (const entry of directory.values()) {
+    const relativePath = path + '/' + entry.name;
+    if (entry.kind === 'directory') {
+      await readFolder(entry, files, relativePath);
+    } else if (isVideoFile(entry.name)) {
+      const file = await entry.getFile();
+      Object.defineProperty(file, 'webkitRelativePath', { value: relativePath });
+      files.push(file);
+    }
+  }
+}
+
+function showFolderCount(folder, count) {
+  ui.folderStatus.textContent = (folder ? folder + ' · ' : '') + count + (count === 1 ? ' video found' : ' videos found');
+}
+
+async function openBatchFolder(action) {
+  if (running || loadingFolder) return;
+  loadingFolder = true;
+  render();
+  try {
+    const directory = await action();
+    if (!directory) return;
+    ui.reopenFolder.hidden = false;
+    ui.folderStatus.textContent = 'Reading ' + directory.name + '…';
+    const files = [];
+    await readFolder(directory, files);
+    showFolderCount(directory.name, await importFiles(files));
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+    ui.folderStatus.textContent = error.message;
+  } finally {
+    loadingFolder = false;
+    render();
+  }
 }
 
 function forgetSession(expectedToken) {
@@ -765,7 +810,21 @@ async function runQueue() {
   });
 }
 
-if (!('webkitdirectory' in ui.folder)) ui.folderField.hidden = true;
+ui.folderField.hidden = !canRememberFolder && !('webkitdirectory' in ui.folder);
+ui.folderPicker.hidden = canRememberFolder;
+ui.rememberedFolderPicker.hidden = !canRememberFolder;
+ui.chooseFolder.onclick = () => openBatchFolder(async () => {
+  const directory = await window.showDirectoryPicker({ mode: 'read' });
+  await storage('readwrite', store => store.put(directory, folderKey));
+  savedFolder = directory;
+  return directory;
+});
+ui.reopenFolder.onclick = () => openBatchFolder(async () => {
+  if (!savedFolder || await savedFolder.requestPermission({ mode: 'read' }) !== 'granted') {
+    throw new Error('Allow read access to open the saved folder.');
+  }
+  return savedFolder;
+});
 if (matchMedia('(max-width: 640px)').matches) ui.batchOptions.open = false;
 ui.origin.textContent = 'Authorized origin: ' + location.origin;
 ui.account.onsubmit = attempt(() => connect());
@@ -850,7 +909,7 @@ for (const picker of [ui.folder, ui.files]) {
     const count = await importFiles(selected);
     if (picker === ui.folder) {
       const folder = selected[0].webkitRelativePath.split('/')[0];
-      ui.folderStatus.textContent = (folder ? folder + ' · ' : '') + count + (count === 1 ? ' video found' : ' videos found');
+      showFolderCount(folder, count);
     }
   });
 }
@@ -909,6 +968,15 @@ try {
 
 
 void restoreConnection();
+if (canRememberFolder) {
+  void openBatchFolder(async () => {
+    savedFolder = await storage('readonly', store => store.get(folderKey));
+    if (!savedFolder) return;
+    ui.reopenFolder.hidden = false;
+    if (await savedFolder.queryPermission({ mode: 'read' }) === 'granted') return savedFolder;
+    ui.folderStatus.textContent = savedFolder.name + ' · Open saved folder to allow access.';
+  });
+}
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {
