@@ -1,5 +1,5 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, easternClock, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=38';
+import { dashboard, easternClock, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=39';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, assignReleaseSlots, fileDate } from './queue.mjs?v=34';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
@@ -35,6 +35,8 @@ let checkingConnection = false;
 let running = false;
 let paused = false;
 let activeClip;
+let batch;
+let reviewedBatch;
 let remembered;
 let connecting = false;
 let chooseAccountOnReconnect = false;
@@ -73,8 +75,7 @@ const deviceSync = driveQueueSync({
 const { render: renderDashboard, afterConnect: showConnectedView } = dashboard(ui, {
   currentClips: () => clips,
   currentChannel: () => channel,
-  uploadState: () => ({ running, paused, activeClip }),
-  isUploadVerified,
+  uploadState: batchStatus,
   onMissingVideo: id => {
     if (clips.some(clip => clip.videoId === id) || Object.values(completed).some(record => (record.videoId || record) === id)) {
       void exclusive(() => verifySavedUploads(id)).catch(() => {});
@@ -122,9 +123,13 @@ async function save(nextClips = clips, nextCompleted = completed, nextUploads = 
       releases[clip.channelId] = release;
     }
   }
-  await storage('readwrite', store => store.put({
-    clips: nextClips, completed: nextCompleted, lastScheduledReleases: releases, recentUploads: nextUploads,
-  }, 'queue'));
+  try {
+    await storage('readwrite', store => store.put({
+      clips: nextClips, completed: nextCompleted, lastScheduledReleases: releases, recentUploads: nextUploads, batch,
+    }, 'queue'));
+  } catch (error) {
+    throw new QueueWriteError('Could not save queue progress in this browser. Check available storage before resuming.', { cause: error });
+  }
   clips = nextClips;
   completed = nextCompleted;
   lastScheduledReleases = releases;
@@ -136,8 +141,10 @@ async function save(nextClips = clips, nextCompleted = completed, nextUploads = 
 
 function matchingClips() {
   const terms = ui.queueSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!terms.length) return clips;
   return clips.filter(clip => {
+    if (ui.queueFilter.value === 'history' && !clip.videoId) return false;
+    if (ui.queueFilter.value === 'pending' && (clip.videoId || clip.note || clipIssue(clip))) return false;
+    if (ui.queueFilter.value === 'attention' && !clip.note && !clipIssue(clip) && !(clip.videoId && !isUploadVerified(clip))) return false;
     const searchable = (clip.path + ' ' + clip.title).toLowerCase();
     return terms.every(term => searchable.includes(term));
   });
@@ -155,6 +162,8 @@ function renderQueueSelection(visible = matchingClips(), pending = clips.filter(
   ui.deleteSelectedClips.disabled = running || !count;
   ui.moveSelectedUp.disabled = running || !canMovePending(pending, selectedClips, -1);
   ui.moveSelectedDown.disabled = running || !canMovePending(pending, selectedClips, 1);
+  ui.reviewSelected.disabled = !batch && !count;
+  renderBatchReview();
 }
 
 async function moveClips(keys, direction) {
@@ -191,8 +200,17 @@ async function deleteClips(entries) {
   const nextCompleted = { ...completed };
   for (const clip of entries) {
     if (clip.videoId) {
-      nextCompleted[clip.key] = { videoId: clip.videoId, channelId: clip.channelId, uploadedAt: clip.uploadedAt };
+      const { videoId, channelId, uploadedAt, review } = clip;
+      nextCompleted[clip.key] = { videoId, channelId, uploadedAt, review };
+    } else if (clip.finalSent || clip.review) {
+      const { key, path, name, size, date, title, description, kids, release, channelId, finalSent, session, offset, review } = clip;
+      nextCompleted[key] = { key, path, name, size, date, title, description, kids, release, channelId, finalSent, session, offset,
+        review };
     }
+  }
+  if (batch) {
+    batch = { ...batch, keys: batch.keys.filter(key => !keys.has(key)) };
+    if (!batch.keys.length) batch = undefined;
   }
   await save(clips.filter(clip => !keys.has(clip.key)), nextCompleted);
   for (const clip of entries) {
@@ -274,6 +292,7 @@ function applyStoredQueue(saved) {
   completed = saved?.completed || {};
   lastScheduledReleases = saved?.lastScheduledReleases || {};
   recentUploads = saved?.recentUploads || {};
+  batch = saved?.batch;
 }
 
 async function exclusive(action) {
@@ -285,6 +304,12 @@ async function exclusive(action) {
       applyStoredQueue(await load());
       await action();
       render();
+    } catch (error) {
+      if (error instanceof QueueWriteError) {
+        await load().then(applyStoredQueue).catch(() => {});
+        render();
+      }
+      throw error;
     } finally {
       writingQueue = false;
       if (needsQueueRefresh) requestQueueRefresh();
@@ -360,6 +385,91 @@ setInterval(() => {
   if (!document.hidden && !ui['settings-view'].hidden) updateUsageReset();
 }, 60000);
 
+function batchStatus() {
+  if (!batch) return { total: 0, running, paused, activeClip };
+  const byKey = new Map(clips.map(clip => [clip.key, clip]));
+  const entries = batch.keys.map(key => byKey.get(key)).filter(Boolean);
+  const accepted = entries.filter(clip => clip.videoId).length;
+  const verified = entries.filter(isUploadVerified).length;
+  const remaining = entries.filter(clip => !clip.videoId);
+  const retryable = remaining.filter(clip => !clip.review);
+  const attention = entries.filter(clip => clip.review || (!clip.videoId && (clip.note || clipIssue(clip)))).length;
+  let action = '';
+  if (!running && retryable.length) {
+    if (!channel || channel.id !== batch.channelId) action = 'Reconnect YouTube';
+    else if (retryable.every(clip => !fileMap.has(clip.key))) action = 'Find original files';
+    else if (retryable.some(clip => !clipIssue(clip))) action = batch.finished ? 'Retry remaining clips' : 'Resume batch';
+  }
+  const label = running ? paused ? 'Pausing' : 'Uploading'
+    : !remaining.length ? 'Transfer finished' : batch.finished ? 'Batch needs attention' : 'Batch paused';
+  const summary = accepted + ' of ' + entries.length + ' sent · ' + verified + ' verified'
+    + (attention ? ' · ' + attention + ' need attention' : '');
+  return { total: entries.length, accepted, action, label, summary, entries, running, paused, activeClip };
+}
+
+function reviewSelection() {
+  const pending = clips.filter(clip => selectedClips.has(clip.key) && !clip.videoId);
+  const rows = pending.map(clip => ({ clip, issue: clipIssue(clip) }));
+  const ready = rows.filter(row => !row.issue).map(row => row.clip);
+  const signature = JSON.stringify([channel?.id, rows.map(({ clip, issue }) =>
+    [clip.key, clip.title, clip.release, clip.kids, clip.description, issue])]);
+  return { rows, ready, signature };
+}
+
+function renderBatchReview() {
+  const state = batchStatus();
+  ui.batchDestination.textContent = batch ? batch.channelTitle : channel?.title || 'Connect YouTube to choose a destination';
+  ui.batchReviewTitle.textContent = batch ? state.label : 'Review uploads';
+  ui.reviewClips.replaceChildren();
+  ui.batchProgress.hidden = !batch;
+  ui.currentClipProgress.hidden = !activeClip;
+  ui.pause.hidden = !running;
+  ui.dismissBatch.hidden = !batch || running;
+  ui.batchConnection.hidden = Boolean(batch || channel);
+  ui.batchConnection.textContent = remembered ? 'Reconnect YouTube' : 'Connect YouTube';
+  ui.start.disabled = connecting || loadingFolder;
+  if (batch) {
+    ui.batchProgress.max = Math.max(1, state.total);
+    ui.batchProgress.value = state.accepted;
+    ui.reviewSummary.textContent = state.summary;
+    ui.batchDetail.textContent = activeClip ? activeClip.title : batch.stop || '';
+    if (activeClip) {
+      ui.currentClipProgress.max = activeClip.size;
+      ui.currentClipProgress.value = activeClip.offset || 0;
+    }
+    ui.start.hidden = !state.action;
+    ui.start.textContent = state.action;
+    if (!running) {
+      for (const clip of state.entries) {
+        const issue = clipIssue(clip) || (!clip.videoId && clip.note);
+        if (issue) appendReviewClip(clip, issue);
+      }
+    }
+    return;
+  }
+  const { rows, ready, signature } = reviewSelection();
+  reviewedBatch = signature;
+  ui.reviewSummary.textContent = rows.length ? ready.length + ' ready · ' + (rows.length - ready.length) + ' need attention'
+    : 'Select clips to see their titles and release times here.';
+  for (const { clip, issue } of rows) appendReviewClip(clip, issue);
+  ui.batchDetail.textContent = '';
+  ui.start.hidden = false;
+  ui.start.textContent = ready.length ? 'Upload ' + ready.length + (ready.length === 1 ? ' clip' : ' clips') : 'Upload selected clips';
+  ui.start.disabled ||= !ready.length || !channel;
+}
+
+function appendReviewClip(clip, issue) {
+  const item = document.createElement('li');
+  const title = document.createElement('strong');
+  title.textContent = clip.title || clip.path;
+  const details = document.createElement('span');
+  const release = clip.release && Date.parse(clip.release);
+  details.textContent = (Number.isFinite(release) ? easternClock(release).replace('T', ' ') + ' ET' : clip.release ? 'Invalid release' : 'Private')
+    + (issue ? ' · ' + issue : '');
+  item.append(title, details);
+  ui.reviewClips.append(item);
+}
+
 function render() {
   updateTokenClock();
   updateUsageReset();
@@ -424,7 +534,7 @@ function renderQueue() {
     if (!queueKeys.has(key)) selectedClips.delete(key);
   }
   const visible = matchingClips();
-  ui.queueSearchStatus.textContent = ui.queueSearch.value.trim()
+  ui.queueSearchStatus.textContent = ui.queueSearch.value.trim() || ui.queueFilter.value !== 'all'
     ? (visible.length ? visible.length + ' of ' + clips.length + ' clips match' : 'No clips match your search.')
     : '';
   renderQueueSelection(visible, pending);
@@ -461,15 +571,16 @@ function renderQueue() {
       }
     }));
     row.insertCell().append(title);
-    row.insertCell().textContent = clip.release ? new Date(clip.release).toLocaleString()
-      : clip.videoId && clip.release === undefined ? '—' : 'Private';
+    const releaseAtMs = clip.release && Date.parse(clip.release);
+    row.insertCell().textContent = Number.isFinite(releaseAtMs) ? easternClock(releaseAtMs).replace('T', ' ') + ' ET'
+      : clip.release ? 'Invalid release' : clip.videoId && clip.release === undefined ? '—' : 'Private';
     const state = row.insertCell();
     if (clip.videoId) {
-      const link = videoPageLink(clip.videoId, isUploadVerified(clip) ? 'Uploaded' : 'Upload unverified');
+      const link = videoPageLink(clip.videoId, clip.review === 'missing' ? 'Unavailable in YouTube' : isUploadVerified(clip) ? 'Uploaded' : 'Upload unverified');
       link.setAttribute('aria-label', 'View video details for ' + clip.title);
       state.append(link);
     } else {
-      state.textContent = clip.note || (fileMap.has(clip.key) ? 'Ready' : 'Re-select file');
+      state.textContent = clipIssue(clip) || clip.note || 'Ready';
       if (clip.offset) {
         const progress = document.createElement('progress');
         progress.max = clip.size;
@@ -479,6 +590,19 @@ function renderQueue() {
       }
     }
     const actions = row.insertCell();
+    if (clip.review) {
+      const studio = document.createElement('a');
+      studio.href = 'https://studio.youtube.com/';
+      studio.target = '_blank';
+      studio.rel = 'noopener';
+      studio.textContent = 'Open Studio';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = 'Prepare reupload';
+      retry.disabled = running;
+      retry.onclick = attempt(() => exclusive(() => prepareReupload(clip.key)));
+      actions.append(studio, retry);
+    }
     const original = fileMap.get(clip.key);
     if (original) {
       const preview = document.createElement('button');
@@ -584,7 +708,7 @@ async function importFiles(files, folder = '', unreadable = [], restoreRemoved =
   if (!selected.length) throw new Error('No supported video files were selected.');
   await exclusive(async () => {
     for (const file of selected) fileMap.set(clipKey(file), file);
-    const recovered = channel ? await verifySavedUploads().catch(() => 0) : 0;
+    if (channel) await verifySavedUploads().catch(() => {});
     const known = new Map(clips.map(clip => [clip.key, clip]));
     const config = selected.some(file => !known.has(clipKey(file)) && !completed[clipKey(file)]) ? settings() : null;
     const additions = [];
@@ -597,16 +721,23 @@ async function importFiles(files, folder = '', unreadable = [], restoreRemoved =
       const key = clipKey(file);
       const existing = known.get(key);
       const previousUpload = completed[key];
+      if (!existing && previousUpload?.key && !previousUpload.videoId) {
+        const clip = { ...previousUpload };
+        restored.push(clip);
+        known.set(key, clip);
+        continue;
+      }
       if (previousUpload || existing?.videoId) {
         const id = existing?.videoId || previousUpload?.videoId || previousUpload;
         if (isUploadVerified({ videoId: id })) uploaded++;
         else unverified++;
         // Older completion records contain only the video ID. Restore their rows once the original files are available.
-        if (!existing && (typeof previousUpload === 'string' || (restoreRemoved && previousUpload?.videoId))) {
+        if (!existing && (typeof previousUpload === 'string' || previousUpload?.review || (restoreRemoved && previousUpload?.videoId))) {
           const clip = {
             key, name: file.name, path: file.webkitRelativePath || file.name, size: file.size,
             date: await fileDate(file), videoId: id,
             channelId: previousUpload?.channelId || verifiedUploads.get(id), uploadedAt: previousUpload?.uploadedAt,
+            review: previousUpload?.review,
             title: titleFor('{filename}', file.name, 0),
           };
           restored.push(clip);
@@ -634,8 +765,7 @@ async function importFiles(files, folder = '', unreadable = [], restoreRemoved =
     const summary = additions.length + ' added · ' + queued + ' already queued · ' + uploaded + ' already uploaded'
       + (unverified ? ' · ' + unverified + ' upload(s) unverified' : '')
       + (hidden ? ' · ' + hidden + ' hidden after removal' : '')
-      + (restored.length ? ' · ' + restored.length + ' upload records restored' : '')
-      + (recovered ? ' · ' + recovered + ' missing upload(s) reset' : '');
+      + (restored.length ? ' · ' + restored.length + ' upload records restored' : '');
     if (folder) showFolderReport(folder, selected.length, skipped, summary);
     message(selected.length + ' video(s) found. ' + summary + '.');
   });
@@ -717,9 +847,12 @@ function expireConnection() {
   ui.dashboardStatus.textContent = 'YouTube access expired. Use Reconnect to restore your session.';
 }
 
+class BatchStop extends Error {}
+class QueueWriteError extends BatchStop {}
+
 function checkToken() {
   if (accessToken && Date.now() >= tokenExpiry) expireConnection();
-  if (!accessToken) throw new Error('Reconnect YouTube to refresh access, then start the queue again.');
+  if (!accessToken) throw new BatchStop('Reconnect YouTube to resume this batch.');
 }
 
 async function googleFetch(url, options = {}) {
@@ -729,6 +862,7 @@ async function googleFetch(url, options = {}) {
   const isDrive = new URL(url).pathname.includes('/drive/');
   const response = await fetch(url, {
     ...options,
+    signal: options.signal || AbortSignal.timeout(60000),
     headers: { ...options.headers, Authorization: 'Bearer ' + token },
   });
   if (accessToken === token && !isDrive) {
@@ -763,39 +897,29 @@ async function verifySavedUploads(onlyId) {
     for (const item of items) details.set(item.id, item);
   }
   if (channel !== connected) return 0;
-  const missing = new Set();
+  const changed = new Map();
   for (const [key, record] of candidates) {
     const video = details.get(record.videoId);
     if (video?.snippet?.title && video.snippet.channelId === connected.id && video.status && video.status.uploadStatus !== 'deleted') {
       verifiedUploads.set(record.videoId, connected.id);
+      if (record.review === 'missing') changed.set(key, undefined);
     } else {
       verifiedUploads.delete(record.videoId);
       // Newly accepted videos can take a few minutes to appear in videos.list.
-      if ((!video || video.status?.uploadStatus === 'deleted') && Date.now() - (record.uploadedAt || 0) >= 300000) {
-        missing.add(key);
+      if (record.review !== 'missing' && (!video || video.status?.uploadStatus === 'deleted') && Date.now() - (record.uploadedAt || 0) >= 300000) {
+        changed.set(key, 'missing');
       }
     }
   }
-  if (!missing.size) return 0;
+  if (!changed.size) return 0;
   const nextCompleted = { ...completed };
-  const nextClips = clips.map(clip => missing.has(clip.key) ? {
-    ...clip, videoId: undefined, session: null, finalSent: false, offset: 0, uploadedAt: undefined,
-    kids: clip.kids ?? null, note: 'YouTube video unavailable. Review batch settings before uploading again.',
-  } : clip);
-  const existingKeys = new Set(nextClips.map(clip => clip.key));
-  for (const key of missing) {
-    delete nextCompleted[key];
-    const file = fileMap.get(key);
-    if (!file || existingKeys.has(key)) continue;
-    const clip = {
-      key, name: file.name, path: file.webkitRelativePath || file.name, size: file.size, date: await fileDate(file),
-      title: titleFor('{filename}', file.name, 0), kids: null, note: 'YouTube video unavailable. Apply batch settings to upload again.',
-    };
-    const position = nextClips.findIndex(item => compareOldest(clip, item) < 0);
-    nextClips.splice(position < 0 ? nextClips.length : position, 0, clip);
+  for (const [key, review] of changed) {
+    const record = completed[key];
+    if (record) nextCompleted[key] = { ...(typeof record === 'string' ? { videoId: record } : record), review };
   }
+  const nextClips = clips.map(clip => changed.has(clip.key) ? { ...clip, review: changed.get(clip.key) } : clip);
   await save(nextClips, nextCompleted);
-  return missing.size;
+  return [...changed.values()].filter(Boolean).length;
 }
 
 async function checkConnectionOnReturn() {
@@ -828,19 +952,23 @@ async function responseError(response) {
     }
     updateUsageReset();
     const basis = uploads.length ? 'Based on the earliest upload Shorts Queue recorded in the past 24 hours.' : 'YouTube recommends waiting 24 hours.';
-    return new Error('Your YouTube channel reached its upload limit. Estimated retry: ' + resetDisplay.format(retryAt) + '. ' + basis);
+    return new BatchStop('Your YouTube channel reached its upload limit. Estimated retry: ' + resetDisplay.format(retryAt) + '. ' + basis);
   }
   if (reason === 'dailyLimitExceeded') {
-    return new Error('The Google Cloud project reached its daily YouTube API quota. Retry after ' + resetDisplay.format(nextApiReset()) + ' (midnight Pacific).');
+    return new BatchStop('The Google Cloud project reached its daily YouTube API quota. Retry after ' + resetDisplay.format(nextApiReset()) + ' (midnight Pacific).');
   }
   if (reason === 'quotaExceeded') {
-    return new Error('The Google Cloud project reached a YouTube API quota. Check YouTube Data API quotas in Google Cloud. The next daily reset is ' + resetDisplay.format(nextApiReset()) + ' (midnight Pacific).');
+    return new BatchStop('The Google Cloud project reached a YouTube API quota. Check YouTube Data API quotas in Google Cloud. The next daily reset is ' + resetDisplay.format(nextApiReset()) + ' (midnight Pacific).');
   }
   if (reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded') {
-    return new Error('YouTube limited the request rate. Wait a short while, then start uploads again.');
+    return new BatchStop('YouTube limited the request rate. Wait a short while, then resume.');
   }
-  if (response.status === 401) return new Error('Google rejected this request. Reconnect if the error persists.');
-  return new Error(body.error?.message || 'YouTube returned HTTP ' + response.status + '. Start again to retry.');
+  if (response.status === 401) return new BatchStop('YouTube access expired. Reconnect to resume.');
+  const text = body.error?.message || 'YouTube returned HTTP ' + response.status + '.';
+  if (response.status === 429 || response.status >= 500 || ['insufficientPermissions', 'forbidden'].includes(reason)) {
+    return new BatchStop(text);
+  }
+  return new Error(text);
 }
 
 const youtubeScopes = [
@@ -985,22 +1113,64 @@ async function connect(switching = false, editing = false) {
   }
 }
 
+function clipIssue(clip) {
+  if (clip.review === 'missing') return 'Check YouTube Studio before preparing a reupload.';
+  if (clip.review === 'uncertain') return 'YouTube may have received this clip. Check Studio before preparing a reupload.';
+  if (clip.review === 'schedule') return 'The release time passed. Check Studio, then prepare a new release.';
+  if (clip.videoId) return '';
+  try { validate(clip); }
+  catch (error) { return error.message; }
+  return '';
+}
+
+async function prepareReupload(key) {
+  const clip = clips.find(item => item.key === key);
+  if (!clip?.review) return;
+  if (!confirm('Check YouTube Studio before continuing. Prepare a new upload only if the previous video is absent or you intend to replace it. Continue?')) return;
+  const nextCompleted = { ...completed };
+  delete nextCompleted[key];
+  if (batch?.keys.includes(key)) {
+    const keys = batch.keys.filter(item => item !== key);
+    batch = keys.length ? { ...batch, keys } : undefined;
+  }
+  Object.assign(clip, { videoId: undefined, uploadedAt: undefined, session: null, offset: 0, finalSent: false,
+    review: undefined, note: '' });
+  await save(clips, nextCompleted);
+  selectedClips.add(key);
+  ui.queueFilter.value = 'all';
+  message('Clip returned to preparation. Review its settings before uploading.');
+}
+
 function validate(clip, sending = false) {
   if (!fileMap.has(clip.key)) throw new Error('Re-select the original file for ' + clip.path + '.');
-  if (clip.channelId && clip.channelId !== channel.id) throw new Error('Reconnect the original channel for ' + clip.path + '.');
+  if (clip.channelId && channel && clip.channelId !== channel.id) throw new Error('Reconnect the original channel for ' + clip.path + '.');
   if (!clip.title || [...clip.title].length > 100 || /[<>]/.test(clip.title)) {
     throw new Error('Use a title between 1 and 100 characters without angle brackets for ' + clip.path + '.');
   }
   if (new TextEncoder().encode(clip.description).length > 5000) throw new Error('Description exceeds 5,000 bytes.');
   if (typeof clip.kids !== 'boolean') throw new Error('Select an audience and apply settings before uploading.');
+  if (clip.release && !Number.isFinite(Date.parse(clip.release))) throw new Error('Choose a valid release for ' + clip.path + '.');
   if ((sending || !clip.session) && clip.release && Date.parse(clip.release) <= Date.now()) {
+    if (clip.session && sending) clip.review = 'schedule';
     throw new Error(clip.session ? 'The scheduled time passed during upload. Check YouTube Studio before proceeding with this clip.' : 'Choose a future release for ' + clip.path + '.');
+  }
+}
+
+async function uploadRequest(url, options) {
+  try { return await googleFetch(url, options); }
+  catch (error) {
+    if (error instanceof BatchStop) throw error;
+    if (error.name === 'TimeoutError') throw new BatchStop('YouTube did not respond in time. Resume to check the saved upload position.');
+    if (error instanceof TypeError || error.name === 'NetworkError') {
+      throw new BatchStop('The upload connection was interrupted. Resume to check the saved upload position.');
+    }
+    throw error;
   }
 }
 
 async function startSession(clip, file) {
   const channelId = channel.id;
-  const response = await googleFetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
+  const response = await uploadRequest('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -1045,12 +1215,15 @@ async function uploadResponse(response, clip) {
 async function upload(clip) {
   const file = fileMap.get(clip.key);
   if (clip.session) {
-    const response = await googleFetch(clip.session, {
+    const response = await uploadRequest(clip.session, {
       method: 'PUT',
       headers: { 'Content-Range': 'bytes */' + clip.size },
     });
     if (response.status === 404 || response.status === 410) {
-      if (clip.finalSent) throw new Error('Upload outcome is uncertain. Check YouTube Studio before taking any further action on this clip.');
+      if (clip.finalSent) {
+        clip.review = 'uncertain';
+        throw new Error('Upload outcome is uncertain. Check YouTube Studio before taking any further action on this clip.');
+      }
       Object.assign(clip, { session: null, offset: 0 });
       await save();
       checkToken();
@@ -1072,83 +1245,105 @@ async function upload(clip) {
       clip.finalSent = true;
       await save();
     }
-    const response = await googleFetch(clip.session, {
+    const response = await uploadRequest(clip.session, {
       method: 'PUT',
       headers: { 'Content-Range': 'bytes ' + start + '-' + (end - 1) + '/' + file.size },
       body: file.slice(start, end, file.type || 'application/octet-stream'),
     });
     await uploadResponse(response, clip);
     if (clip.offset <= start) throw new Error('YouTube did not acknowledge the chunk. Start again to resume.');
-    render();
+    renderBatchReview();
+    renderDashboard();
   }
 }
 
 async function runQueue() {
-  if (running) {
-    message(paused ? 'The queue is pausing after the current request.' : 'Uploads are already running.');
-    return;
-  }
-  if (loadingFolder) throw new Error('Wait for the batch folder to finish loading, then start uploads.');
-  if (connecting) throw new Error('Wait for YouTube to finish connecting, then start uploads.');
-  if (!channel) throw new Error('Connect YouTube in Settings, then start uploads.');
-  const selection = new Set(selectedClips);
-  if (!selection.size) {
-    message('Check the clips you want to upload, then select Start uploads.');
-    return;
-  }
-  checkToken();
-  await exclusive(async () => {
-    checkToken();
-    if (clips.some(clip => selection.has(clip.key) && clip.videoId)) await verifySavedUploads().catch(() => {});
-    const pending = clips.filter(clip => selection.has(clip.key) && !clip.videoId);
-    if (!pending.length) {
-      message('No selected clips are pending. Check clips that still need to upload.');
+  if (running || loadingFolder || connecting) return;
+  if (batch) {
+    if (!channel || channel.id !== batch.channelId) {
+      if (channel || remembered?.id !== batch.channelId) await connect(true);
+      else await ui.batchConnection.onclick();
       return;
     }
-    const ready = [];
-    const blocked = [];
-    for (const clip of pending) {
-      try {
-        validate(clip);
-        ready.push(clip);
-      } catch (error) {
-        blocked.push(error.message);
-      }
+    if (batchStatus().action === 'Find original files') {
+      document.querySelector('#batch-title').scrollIntoView({ block: 'center' });
+      const picker = savedFolder ? ui.reopenFolder : canRememberFolder ? ui.chooseFolder : ui.files;
+      picker.focus();
+      message('Open the saved folder or re-select the original files with their original picker.');
+      return;
     }
-    if (!ready.length) throw new Error(blocked[0]);
-    const remaining = blocked.length ? ' ' + blocked.length + ' checked clip(s) need attention and will stay in the queue.' : '';
-    if (!confirm('Upload ' + ready.length + ' checked clip(s) to ' + channel.title + '? Review the release column before confirming.' + remaining)) return;
+  }
+  if (!channel) throw new Error('Connect YouTube before starting an upload.');
+  const signature = reviewedBatch;
+  const expectedBatch = batch?.id;
+  await exclusive(async () => {
+    if (batch?.id !== expectedBatch || (batch && channel?.id !== batch.channelId)) {
+      render();
+      throw new Error('The saved batch changed. Review it before starting.');
+    }
+    checkToken();
+    if (!batch) {
+      const review = reviewSelection();
+      if (review.signature !== signature || !review.ready.length) {
+        render();
+        throw new Error('The selection changed. Review the clips before starting.');
+      }
+      batch = {
+        id: crypto.randomUUID(), channelId: channel.id, channelTitle: channel.title,
+        keys: review.ready.map(clip => clip.key), finished: false,
+      };
+    } else {
+      batch = { ...batch, stop: '', finished: false };
+    }
+    await save();
+    for (const key of batch.keys) selectedClips.delete(key);
     running = true;
     paused = false;
+    message('');
     render();
+    ui.batchReviewTitle.focus({ preventScroll: true });
+    let checkpoint = true;
     try {
-      for (const clip of ready) {
+      const byKey = new Map(clips.map(clip => [clip.key, clip]));
+      for (const key of batch.keys) {
         if (paused) break;
         checkToken();
+        const clip = byKey.get(key);
+        if (!clip || clip.videoId || clip.review) continue;
+        const issue = clipIssue(clip);
+        if (issue) {
+          clip.note = issue;
+          continue;
+        }
         activeClip = clip;
-        renderDashboard();
-        message('Uploading ' + clip.path + ' to ' + channel.title + '…');
         clip.note = '';
-        try { await upload(clip); }
-        catch (error) {
+        renderBatchReview();
+        renderDashboard();
+        try {
+          await upload(clip);
+        } catch (error) {
           clip.note = error.message;
+          if (error instanceof BatchStop) throw error;
           await save();
-          throw error;
         }
       }
+      batch.finished = !paused || batch.keys.every(key => byKey.get(key)?.videoId);
+    } catch (error) {
+      if (error instanceof QueueWriteError) {
+        checkpoint = false;
+        throw error;
+      }
+      if (!(error instanceof BatchStop)) throw error;
+      batch.stop = error.message;
     } finally {
-      if (channel) await verifySavedUploads().catch(() => {});
-      activeClip = null;
-      running = false;
-      render();
-    }
-    if (paused) {
-      message('Queue paused. Start uploads to resume.');
-    } else {
-      const confirmed = ready.filter(isUploadVerified).length;
-      const unverified = ready.length - confirmed;
-      const verification = unverified ? ' ' + unverified + ' still awaiting YouTube verification.' : '';
-      message('Verified ' + confirmed + ' uploaded clip(s).' + verification + remaining + (blocked.length ? ' ' + blocked[0] : ''));
+      try {
+        if (checkpoint) await save();
+        if (checkpoint && batch.finished && channel) await verifySavedUploads().catch(() => {});
+      } finally {
+        activeClip = null;
+        running = false;
+        render();
+      }
     }
   });
 }
@@ -1181,7 +1376,7 @@ ui.disconnectAccount.onclick = () => {
   ui.channel.textContent = 'YouTube disconnected.';
   render();
 };
-ui.dashboardConnect.onclick = ui.reconnectYouTube.onclick = attempt(async () => {
+ui.batchConnection.onclick = ui.dashboardConnect.onclick = ui.reconnectYouTube.onclick = attempt(async () => {
   if (!ui.client.value.trim().endsWith('.apps.googleusercontent.com')) {
     document.querySelector('[data-view="settings-view"]').click();
     return;
@@ -1194,6 +1389,8 @@ ui.dashboardConnect.onclick = ui.reconnectYouTube.onclick = attempt(async () => 
   }
 });
 ui.queueSearch.oninput = renderQueue;
+ui.queueFilter.onchange = renderQueue;
+ui.reviewSelected.onclick = () => ui.batchReviewTitle.focus();
 ui.selectAllClips.onchange = () => {
   const checked = ui.selectAllClips.checked;
   const visible = matchingClips();
@@ -1219,8 +1416,8 @@ for (const button of [ui.deleteSelectedClips, ui.deleteAllClips]) {
       if (!entries.length) return;
       const count = entries.length === 1 ? '1 entry' : entries.length + ' entries';
       const target = all && entries.length > 1 ? 'all ' + count : count;
-      const progress = entries.some(clip => clip.session && !clip.videoId)
-        ? ' Saved progress for started uploads will be lost.' : '';
+      const progress = entries.some(clip => clip.session && !clip.finalSent && !clip.review && !clip.videoId)
+        ? ' Saved progress for unfinished transfers will be lost.' : '';
       if (!confirm('Delete ' + target + ' from this upload queue? Your source files and YouTube videos will stay.' + progress)) return;
       await deleteClips(entries);
       message('Deleted ' + count + ' from the upload queue.');
@@ -1282,8 +1479,8 @@ ui.apply.onclick = attempt(() => exclusive(async () => {
 }));
 ui.verifyUploads.onclick = attempt(() => exclusive(async () => {
   message('Verifying saved uploads with YouTube…');
-  const recovered = await verifySavedUploads();
-  message(recovered ? recovered + ' missing upload(s) reset. Re-select original files or apply batch settings as needed.'
+  const missing = await verifySavedUploads();
+  message(missing ? missing + ' upload(s) could not be found. Check YouTube Studio before preparing a reupload.'
     : 'Upload verification finished.');
 }));
 ui.prune.onclick = attempt(() => exclusive(async () => {
@@ -1293,10 +1490,21 @@ ui.prune.onclick = attempt(() => exclusive(async () => {
   message('Removed ' + uploaded.length + ' uploaded clip(s) from the queue.');
 }));
 ui.start.onclick = attempt(runQueue);
+ui.dismissBatch.onclick = attempt(() => exclusive(async () => {
+  if (!batch) return;
+  const keys = new Set(batch.keys);
+  const remaining = clips.filter(clip => keys.has(clip.key) && !clip.videoId);
+  if (remaining.length && !confirm('Close this batch? Its unfinished clips and saved transfer positions will stay in the queue.')) return;
+  batch = undefined;
+  await save();
+  for (const clip of remaining) selectedClips.add(clip.key);
+}));
 ui.pause.onclick = () => {
+  if (!running) return;
   paused = true;
   ui.pause.disabled = true;
   message('Pausing after the current request…');
+  renderBatchReview();
   renderDashboard();
 };
 

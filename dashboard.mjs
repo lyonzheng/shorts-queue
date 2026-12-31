@@ -175,7 +175,7 @@ function videoId(input) {
   throw new Error('Enter a YouTube video ID, watch link, or Shorts link.');
 }
 
-export function dashboard(ui, { request, currentClips, currentChannel, uploadState, authorizeVideoEditing, originalVideoFile, isUploadVerified, onMissingVideo }) {
+export function dashboard(ui, { request, currentClips, currentChannel, uploadState, authorizeVideoEditing, originalVideoFile, onMissingVideo }) {
   let month = dateKey(Date.now()).slice(0, 7);
   let selectedDay = dateKey(Date.now());
   let activeView;
@@ -942,38 +942,30 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   }
 
   function renderBatch() {
-    const clips = currentClips();
-    const { running, paused, activeClip } = uploadState();
-    ui.mobileTransfer.hidden = !running;
-    ui.mobileTransferText.textContent = (paused ? 'Pausing' : 'Uploading') + ' · ' + clips.filter(isUploadVerified).length + '/' + clips.length;
-    ui.mobileTransferProgress.max = Math.max(1, clips.length);
-    ui.mobileTransferProgress.value = clips.filter(isUploadVerified).length;
+    const { total, accepted, action, label, summary, running, paused, activeClip } = uploadState();
+    ui.mobileTransfer.hidden = !total;
+    ui.mobileTransferText.textContent = total ? label + ' · ' + accepted + '/' + total : '';
+    ui.mobileTransferProgress.max = Math.max(1, total || 0);
+    ui.mobileTransferProgress.value = accepted || 0;
     ui.dashboardPause.hidden = !running;
     ui.dashboardPause.disabled = paused;
-    ui.dashboardResume.hidden = running || !paused || !currentChannel() || !clips.some(clip => !clip.videoId);
-    if (!clips.length) {
-      introduction(ui.dashboardQueue, 'Your upload queue is empty.');
+    ui.dashboardResume.hidden = !action;
+    ui.dashboardResume.textContent = action || '';
+    if (!total) {
+      introduction(ui.dashboardQueue, 'No confirmed upload batch.');
       return;
     }
-    const complete = clips.filter(isUploadVerified).length;
-    const pending = clips.filter(clip => !clip.videoId);
-    const current = activeClip || pending.find(clip => clip.session) || pending[0];
     const progress = element('progress');
-    progress.max = clips.length;
-    progress.value = complete;
-    progress.setAttribute('aria-label', 'Batch progress');
-    ui.dashboardQueue.replaceChildren(element('p', complete + ' of ' + clips.length + ' clips uploaded'), progress);
-    if (current) {
-      const label = activeClip ? paused ? 'Pausing: ' : 'Uploading: ' : 'Next in queue: ';
-      ui.dashboardQueue.append(element('p', label + current.title));
-      if (activeClip) {
-        const clipProgress = element('progress');
-        clipProgress.max = current.size;
-        clipProgress.value = current.offset || 0;
-        clipProgress.setAttribute('aria-label', 'Current video transfer progress');
-        ui.dashboardQueue.append(clipProgress);
-      }
-      if (current.note) ui.dashboardQueue.append(element('p', current.note));
+    progress.max = total;
+    progress.value = accepted;
+    progress.setAttribute('aria-label', 'Clips sent to YouTube');
+    ui.dashboardQueue.replaceChildren(element('p', label + ' · ' + summary), progress);
+    if (activeClip) {
+      const clipProgress = element('progress');
+      clipProgress.max = activeClip.size;
+      clipProgress.value = activeClip.offset || 0;
+      clipProgress.setAttribute('aria-label', 'Current clip transfer progress');
+      ui.dashboardQueue.append(element('p', activeClip.title), clipProgress);
     }
   }
 
