@@ -1350,3 +1350,10 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 
 
+
+// Keep the copyright year current without a manual release.
+const copyrightYear = document.getElementById("copyrightYear");
+function refreshCopyrightYear() { if (copyrightYear) copyrightYear.textContent = String(new Date().getFullYear()); }
+refreshCopyrightYear();
+window.addEventListener("focus", refreshCopyrightYear);
+setInterval(refreshCopyrightYear, 60000);
