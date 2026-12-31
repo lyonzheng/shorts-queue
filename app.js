@@ -195,9 +195,9 @@ async function deleteClips(entries) {
     }
   }
   await save(clips.filter(clip => !keys.has(clip.key)), nextCompleted);
-  for (const key of keys) {
-    selectedClips.delete(key);
-    fileMap.delete(key);
+  for (const clip of entries) {
+    selectedClips.delete(clip.key);
+    if (!clip.videoId) fileMap.delete(clip.key);
   }
 }
 
@@ -395,7 +395,8 @@ function renderRemovedUploads() {
   const visibleKeys = new Set(clips.map(clip => clip.key));
   const removed = [...fileMap].filter(([key]) => completed[key]?.videoId && !visibleKeys.has(key));
   ui.removedUploads.hidden = removed.length === 0;
-  ui.removedUploadsSummary.textContent = removed.length + ' uploaded clip(s) removed from the queue';
+  ui.removedUploadsSummary.textContent = removed.length + (removed.length === 1
+    ? ' uploaded clip hidden after removal' : ' uploaded clips hidden after removal');
   const list = document.createDocumentFragment();
   for (const [key, file] of removed) {
     const item = document.createElement('li');
@@ -591,6 +592,7 @@ async function importFiles(files, folder = '', unreadable = [], restoreRemoved =
     let queued = 0;
     let uploaded = 0;
     let unverified = 0;
+    let hidden = 0;
     for (const file of selected) {
       const key = clipKey(file);
       const existing = known.get(key);
@@ -609,7 +611,7 @@ async function importFiles(files, folder = '', unreadable = [], restoreRemoved =
           };
           restored.push(clip);
           known.set(key, clip);
-        }
+        } else if (!existing) hidden++;
         continue;
       }
       if (existing) {
@@ -631,6 +633,7 @@ async function importFiles(files, folder = '', unreadable = [], restoreRemoved =
     await save(next);
     const summary = additions.length + ' added · ' + queued + ' already queued · ' + uploaded + ' already uploaded'
       + (unverified ? ' · ' + unverified + ' upload(s) unverified' : '')
+      + (hidden ? ' · ' + hidden + ' hidden after removal' : '')
       + (restored.length ? ' · ' + restored.length + ' upload records restored' : '')
       + (recovered ? ' · ' + recovered + ' missing upload(s) reset' : '');
     if (folder) showFolderReport(folder, selected.length, skipped, summary);
@@ -669,7 +672,7 @@ function showFolderReport(folder, count, skipped, summary) {
   ui.folderSkippedFiles.replaceChildren(list);
 }
 
-async function openBatchFolder(action) {
+async function openBatchFolder(action, restoreRemoved = false) {
   if (running || loadingFolder) return;
   loadingFolder = true;
   render();
@@ -682,7 +685,7 @@ async function openBatchFolder(action) {
     const files = [];
     const unreadable = [];
     await readFolder(directory, files, unreadable);
-    await importFiles(files, directory.name, unreadable);
+    await importFiles(files, directory.name, unreadable, restoreRemoved);
   } catch (error) {
     if (error.name === 'AbortError') return;
     ui.folderStatus.textContent = error.message;
@@ -1158,13 +1161,13 @@ ui.chooseFolder.onclick = () => openBatchFolder(async () => {
   await storage('readwrite', store => store.put(directory, folderKey));
   savedFolder = directory;
   return directory;
-});
+}, true);
 ui.reopenFolder.onclick = () => openBatchFolder(async () => {
   if (!savedFolder || await savedFolder.requestPermission({ mode: 'read' }) !== 'granted') {
     throw new Error('Allow read access to open the saved folder.');
   }
   return savedFolder;
-});
+}, true);
 if (matchMedia('(max-width: 640px)').matches) ui.batchOptions.open = false;
 ui.origin.textContent = 'Authorized origin: ' + location.origin;
 ui.account.onsubmit = attempt(() => connect());
@@ -1262,7 +1265,7 @@ for (const picker of [ui.folder, ui.files]) {
     picker.value = '';
     if (!selected.length) return;
     const folder = picker === ui.folder ? (selected[0].webkitRelativePath.split('/')[0] || 'Selected folder') : '';
-    await importFiles(selected, folder);
+    await importFiles(selected, folder, [], picker === ui.folder);
   });
 }
 ui.apply.onclick = attempt(() => exclusive(async () => {
