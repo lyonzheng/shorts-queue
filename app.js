@@ -387,7 +387,31 @@ function render() {
   for (const control of [ui.client, ui.loginHint, ui.analyticsAccess, ui.deviceSync, ui.connectAccount, ui.switchAccount, ui.disconnectAccount, ui.dashboardConnect, ui.reconnectYouTube]) {
     control.disabled = running || connecting;
   }
+  renderRemovedUploads();
   renderQueue();
+}
+
+function renderRemovedUploads() {
+  const visibleKeys = new Set(clips.map(clip => clip.key));
+  const removed = [...fileMap].filter(([key]) => completed[key]?.videoId && !visibleKeys.has(key));
+  ui.removedUploads.hidden = removed.length === 0;
+  ui.removedUploadsSummary.textContent = removed.length + ' uploaded clip(s) removed from the queue';
+  const list = document.createDocumentFragment();
+  for (const [key, file] of removed) {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = file.webkitRelativePath || file.name;
+    const details = videoPageLink(completed[key].videoId, 'Video details');
+    const restore = document.createElement('button');
+    restore.type = 'button';
+    restore.textContent = 'Restore to queue';
+    restore.setAttribute('aria-label', 'Restore to queue: ' + file.name);
+    restore.disabled = running || loadingFolder;
+    restore.onclick = attempt(() => importFiles([file], '', [], true));
+    item.append(label, ' ', details, ' ', restore);
+    list.append(item);
+  }
+  ui.removedUploadsList.replaceChildren(list);
 }
 
 function renderQueue() {
@@ -541,7 +565,7 @@ function applySettings(clip, config, index, releaseIndex = index) {
 
 const videoExtension = /\.(mp4|webm|mov|m4v|mkv|avi|mpeg|mpg|wmv|flv|3gp|3gpp|3g2|mpeg4|mpegps|m1v|m2v|mts|m2ts|vob)$/i;
 
-async function importFiles(files, folder = '', unreadable = []) {
+async function importFiles(files, folder = '', unreadable = [], restoreRemoved = false) {
   const skipped = [...unreadable];
   const selected = [];
   for (const file of files) {
@@ -576,10 +600,11 @@ async function importFiles(files, folder = '', unreadable = []) {
         if (isUploadVerified({ videoId: id })) uploaded++;
         else unverified++;
         // Older completion records contain only the video ID. Restore their rows once the original files are available.
-        if (!existing && typeof previousUpload === 'string') {
+        if (!existing && (typeof previousUpload === 'string' || (restoreRemoved && previousUpload?.videoId))) {
           const clip = {
             key, name: file.name, path: file.webkitRelativePath || file.name, size: file.size,
-            date: await fileDate(file), videoId: previousUpload, channelId: verifiedUploads.get(previousUpload),
+            date: await fileDate(file), videoId: id,
+            channelId: previousUpload?.channelId || verifiedUploads.get(id), uploadedAt: previousUpload?.uploadedAt,
             title: titleFor('{filename}', file.name, 0),
           };
           restored.push(clip);
