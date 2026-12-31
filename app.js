@@ -289,6 +289,10 @@ setInterval(() => {
 }, 30000);
 function applyStoredQueue(saved) {
   clips = Array.isArray(saved) ? saved : saved?.clips || [];
+  // Older versions cleared the video ID and left a note when a lookup missed it.
+  for (const clip of clips) {
+    if (!clip.videoId && !clip.review && clip.note?.startsWith('YouTube video unavailable.')) clip.review = 'missing';
+  }
   completed = saved?.completed || {};
   lastScheduledReleases = saved?.lastScheduledReleases || {};
   recentUploads = saved?.recentUploads || {};
