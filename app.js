@@ -366,7 +366,7 @@ function render() {
   ui.count.textContent = clips.filter(isUploadVerified).length + ' / ' + clips.length + ' uploaded';
   ui.pause.disabled = !running || paused;
   ui.chooseFolder.disabled = ui.reopenFolder.disabled = running || loadingFolder;
-  for (const input of [ui.files, ui.folder, ui.apply, ui.sortQueue, ui.reverseQueue, ui.queueOrder]) {
+  for (const input of [ui.files, ui.folder, ui.apply]) {
     input.disabled = running;
   }
   ui.prune.disabled = running || !clips.some(isUploadVerified);
@@ -392,7 +392,7 @@ function render() {
 
 function renderQueue() {
   const pending = clips.filter(canReorder);
-  ui.sortQueue.disabled = running || clips.length < 2;
+  ui.queueOrder.disabled = running || clips.length < 2;
   ui.reverseQueue.disabled = running || pending.length < 2;
   const queueKeys = new Set(clips.map(clip => clip.key));
   for (const key of selectedClips) {
@@ -1199,14 +1199,18 @@ for (const button of [ui.deleteSelectedClips, ui.deleteAllClips]) {
     });
   });
 }
-ui.sortQueue.onclick = attempt(() => exclusive(async () => {
+ui.queueOrder.onchange = attempt(async () => {
   const mode = ui.queueOrder.value;
-  const compare = mode === 'filename' ? compareClipPaths
-    : mode === 'newest' ? (a, b) => clipDate(b) - clipDate(a) || compareClipPaths(a, b) : compareOldest;
-  const order = [...clips].sort(compare);
-  await save(alignQueueReleases(order));
-  message('Upload order and release dates saved.');
-}));
+  if (!mode) return;
+  ui.queueOrder.value = '';
+  await exclusive(async () => {
+    const compare = mode === 'filename' ? compareClipPaths
+      : mode === 'newest' ? (a, b) => clipDate(b) - clipDate(a) || compareClipPaths(a, b) : compareOldest;
+    const order = [...clips].sort(compare);
+    await save(alignQueueReleases(order));
+    message('Upload order and release dates saved.');
+  });
+});
 ui.reverseQueue.onclick = attempt(() => exclusive(async () => {
   const order = new Map(clips.map((clip, index) => [clip.key, index]));
   await save(alignQueueReleases(reorderPending(clips, (a, b) => order.get(b.key) - order.get(a.key))));
