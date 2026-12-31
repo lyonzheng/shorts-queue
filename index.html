@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Shorts Queue</title>
-<link rel="stylesheet" href="style.css?v=33">
+<link rel="stylesheet" href="style.css?v=34">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=44" type="module"></script>
+<script src="app.js?v=45" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -151,7 +151,13 @@
 <button id="deleteSelectedClips" disabled>Delete selected</button>
 <button id="deleteAllClips" disabled>Delete all</button>
 </div>
-<div class="table"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">Clip</th><th role="columnheader">File date</th><th role="columnheader">Title</th><th role="columnheader">Release</th><th role="columnheader">Status</th><th role="columnheader">Action</th></tr></thead><tbody role="rowgroup" id="queue"></tbody></table></div>
+<div class="table queue-table-wrap">
+<table class="queue-table" role="table">
+<colgroup><col class="queue-col-clip"><col class="queue-col-date"><col class="queue-col-title"><col class="queue-col-release"><col class="queue-col-status"><col class="queue-col-actions"></colgroup>
+<thead role="rowgroup"><tr role="row"><th role="columnheader">Clip</th><th role="columnheader">File date</th><th role="columnheader">Title</th><th role="columnheader">Release</th><th role="columnheader">Status</th><th role="columnheader">Actions</th></tr></thead>
+<tbody role="rowgroup" id="queue"></tbody>
+</table>
+</div>
 <div class="actions queue-history-actions"><button id="verifyUploads" type="button">Verify uploaded videos</button><button id="prune" type="button">Remove verified uploads</button></div>
 </section>
 </div>

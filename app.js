@@ -529,6 +529,23 @@ function renderRemovedUploads() {
   ui.removedUploadsList.replaceChildren(list);
 }
 
+const queueFileDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const queueFileTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
+
+function queueMetadata(primary, secondary) {
+  const value = document.createElement('span');
+  value.className = 'queue-metadata';
+  const main = document.createElement('span');
+  main.textContent = primary;
+  value.append(main);
+  if (secondary) {
+    const detail = document.createElement('small');
+    detail.textContent = secondary;
+    value.append(detail);
+  }
+  return value;
+}
+
 function renderQueue() {
   const pending = clips.filter(canReorder);
   ui.queueOrder.disabled = running || clips.length < 2;
@@ -558,26 +575,41 @@ function renderQueue() {
     };
     const clipLabel = document.createElement('label');
     clipLabel.className = 'queue-clip';
-    clipLabel.append(selection, clip.path);
+    const folder = clip.path.slice(0, Math.max(0, clip.path.lastIndexOf('/')));
+    const filename = queueMetadata(clip.name || clip.path, folder);
+    filename.title = clip.path;
+    clipLabel.append(selection, filename);
     row.insertCell().append(clipLabel);
     const date = clip.date || { at: JSON.parse(clip.key)[2], source: 'Modified' };
-    row.insertCell().textContent = Number.isFinite(date.at)
-      ? new Date(date.at).toLocaleString() + ' (' + date.source + ')' : 'Unavailable';
-    const title = document.createElement('input');
-    title.value = clip.title;
-    title.setAttribute('aria-label', 'Title for ' + clip.path);
-    title.disabled = running || Boolean(clip.session || clip.videoId);
-    title.onchange = attempt(() => exclusive(async () => {
-      const current = clips.find(item => item.key === clip.key);
-      if (current && !current.session && !current.videoId) {
-        current.title = title.value.trim();
-        await save();
-      }
-    }));
-    row.insertCell().append(title);
+    const fileDateCell = row.insertCell();
+    if (Number.isFinite(date.at)) {
+      const fileDate = queueMetadata(queueFileDate.format(date.at), queueFileTime.format(date.at) + ' · ' + date.source);
+      fileDate.title = new Date(date.at).toLocaleString() + ' (' + date.source + ')';
+      fileDateCell.append(fileDate);
+    } else fileDateCell.textContent = 'Unavailable';
+    const titleCell = row.insertCell();
+    if (clip.session || clip.videoId) titleCell.textContent = clip.title;
+    else {
+      const title = document.createElement('input');
+      title.value = clip.title;
+      title.title = clip.title;
+      title.setAttribute('aria-label', 'Title for ' + clip.path);
+      title.disabled = running;
+      title.onchange = attempt(() => exclusive(async () => {
+        const current = clips.find(item => item.key === clip.key);
+        if (current && !current.session && !current.videoId) {
+          current.title = title.value.trim();
+          await save();
+        }
+      }));
+      titleCell.append(title);
+    }
     const releaseAtMs = clip.release && Date.parse(clip.release);
-    row.insertCell().textContent = Number.isFinite(releaseAtMs) ? easternClock(releaseAtMs).replace('T', ' ') + ' ET'
-      : clip.release ? 'Invalid release' : clip.videoId && clip.release === undefined ? '—' : 'Private';
+    const releaseCell = row.insertCell();
+    if (Number.isFinite(releaseAtMs)) {
+      const [releaseDate, releaseTime] = easternClock(releaseAtMs).split('T');
+      releaseCell.append(queueMetadata(releaseDate, releaseTime + ' ET'));
+    } else releaseCell.textContent = clip.release ? 'Invalid release' : clip.videoId && clip.release === undefined ? '—' : 'Private';
     const state = row.insertCell();
     if (clip.videoId) {
       const link = videoPageLink(clip.videoId, clip.review === 'missing' ? 'Unavailable in YouTube' : isUploadVerified(clip) ? 'Uploaded' : 'Upload unverified');
@@ -593,7 +625,9 @@ function renderQueue() {
         state.append(progress);
       }
     }
-    const actions = row.insertCell();
+    const actions = document.createElement('div');
+    actions.className = 'queue-row-actions';
+    row.insertCell().append(actions);
     if (clip.review) {
       const studio = document.createElement('a');
       studio.href = 'https://studio.youtube.com/';
@@ -623,7 +657,7 @@ function renderQueue() {
     if (clip.videoId) {
       const remove = document.createElement('button');
       remove.type = 'button';
-      remove.textContent = 'Remove from queue';
+      remove.textContent = 'Remove';
       remove.setAttribute('aria-label', 'Remove uploaded clip ' + clip.title + ' from queue');
       remove.disabled = running;
       remove.onclick = attempt(() => exclusive(async () => {
@@ -633,9 +667,10 @@ function renderQueue() {
       actions.append(remove);
     } else if (canReorder(clip)) {
       const position = pending.indexOf(clip);
-      for (const [label, direction] of [['Move up', -1], ['Move down', 1]]) {
+      for (const [label, icon, direction] of [['Move up', '↑', -1], ['Move down', '↓', 1]]) {
         const button = document.createElement('button');
-        button.textContent = label;
+        button.textContent = icon;
+        button.title = label;
         button.setAttribute('aria-label', label + ': ' + clip.path);
         button.disabled = running || !pending[position + direction];
         button.onclick = attempt(() => exclusive(() => moveClips(new Set([clip.key]), direction)));
