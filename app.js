@@ -1,5 +1,5 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, easternClock, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=40';
+import { dashboard, easternClock, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=41';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, assignReleaseSlots, fileDate } from './queue.mjs?v=34';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
@@ -86,7 +86,7 @@ const { render: renderDashboard, afterConnect: showConnectedView } = dashboard(u
       || Object.keys(completed).find(key => (completed[key]?.videoId || completed[key]) === id);
     return fileMap.get(key);
   },
-  saveReschedules: saveReschedules,
+  saveBulkEdits: saveBulkEdits,
   authorizeVideoEditing: async () => {
     if (running || connecting) throw new Error('Wait for the current activity to finish, then try again.');
     await connect(false, true);
@@ -140,7 +140,7 @@ async function save(nextClips = clips, nextCompleted = completed, nextUploads = 
   deviceSync.schedule();
 }
 
-async function saveReschedules(drafts, remote, channelId, knownReleases) {
+async function saveBulkEdits(drafts, remote, channelId, knownReleases) {
   if (running) throw new Error('Finish or pause the active upload before editing the queue.');
   return exclusive(async () => {
     const draftsByKey = new Map(drafts.map(item => [item.clipKey, item]));
@@ -149,25 +149,30 @@ async function saveReschedules(drafts, remote, channelId, knownReleases) {
       const clip = clips.find(clip => clip.key === item.clipKey);
       if (!clip || clip.videoId || clip.session || clip.finalSent || clip.review ||
           (clip.channelId && clip.channelId !== channelId) ||
-          Date.parse(clip.release) !== Date.parse(item.at) || Date.parse(item.release) <= Date.now()) {
+          ('title' in item.patch && clip.title !== item.title) ||
+          ('description' in item.patch && (clip.description || '') !== (item.description || '')) ||
+          (item.patch.release && (Date.parse(clip.release) !== Date.parse(item.at) || Date.parse(item.patch.release) <= Date.now()))) {
         throw new Error('A selected local draft changed or started uploading. Refresh and select it again.');
       }
     }
     const nextClips = clips.map(clip => {
       const item = clip.videoId ? remoteById.get(clip.videoId) : draftsByKey.get(clip.key);
-      return item && (!clip.channelId || clip.channelId === channelId) ? { ...clip, release: item.release } : clip;
+      return item && (!clip.channelId || clip.channelId === channelId) ? { ...clip, ...item.patch } : clip;
     });
     const nextCompleted = { ...completed };
     for (const [key, record] of Object.entries(nextCompleted)) {
-      const item = remoteById.get(record.videoId);
-      if (item && (!record.channelId || record.channelId === channelId)) nextCompleted[key] = { ...record, release: item.release };
+      const item = remoteById.get(typeof record === 'string' ? record : record.videoId);
+      if (item && (!record.channelId || record.channelId === channelId)) {
+        nextCompleted[key] = { ...(typeof record === 'string' ? { videoId: record } : record), ...item.patch };
+      }
     }
     const releases = { ...lastScheduledReleases };
-    if (remote.length && channelId) {
+    const shifted = remote.filter(item => item.patch.release);
+    if (shifted.length && channelId) {
       const previous = releases[channelId] || 0;
-      const changedLatest = remote.some(item => Date.parse(item.at) === previous);
+      const changedLatest = shifted.some(item => Date.parse(item.at) === previous);
       releases[channelId] = Math.max(changedLatest ? 0 : previous, ...knownReleases.map(at => Date.parse(at) || 0),
-        ...remote.map(item => Date.parse(item.release)));
+        ...shifted.map(item => Date.parse(item.patch.release)));
     }
     await save(nextClips, nextCompleted, recentUploads, releases);
   });
