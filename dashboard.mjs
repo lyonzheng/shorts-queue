@@ -68,6 +68,31 @@ export function selectionRange(items, anchor, target, shift) {
   return items.slice(start === -1 ? end : Math.min(start, end), start === -1 ? end + 1 : Math.max(start, end) + 1);
 }
 
+// Calendar item and date checkboxes use the same chronological anchor.
+// Date endpoints cover every release that day, including an empty last date.
+export function calendarSelection(items, anchor, target, shift, checked) {
+  function span(endpoint) {
+    if (!endpoint) return null;
+    if (endpoint.key !== undefined) {
+      const index = items.findIndex(item => item.key === endpoint.key);
+      return index < 0 ? null : { start: index, end: index + 1 };
+    }
+    if (!endpoint.day) return null;
+    let start = items.findIndex(item => dateKey(item.at) >= endpoint.day);
+    if (start < 0) start = items.length;
+    let end = items.findIndex((item, index) => index >= start && dateKey(item.at) > endpoint.day);
+    if (end < 0) end = items.length;
+    return { start, end };
+  }
+  const to = span(target);
+  if (!to) return { items: [], anchor, checked };
+  const from = shift ? span(anchor) : null;
+  if (!from) return { items: items.slice(to.start, to.end), anchor: target, checked };
+  // Shift selects the inclusive range even if the endpoint was already checked.
+  // Deselect individual items with a normal click, or use Clear.
+  return { items: items.slice(Math.min(from.start, to.start), Math.max(from.end, to.end)), anchor, checked: true };
+}
+
 export function buildBulkChanges(items, { titleAppend = '', descriptionAppend = '', days = 0, time = '' }, now = Date.now()) {
   const changes = [];
   let skippedSchedule = 0;
@@ -392,6 +417,13 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     updateSelectionTools(calendarEntries());
   }
 
+  function applyCalendarSelection(target, checked, shift, order = calendarOrder()) {
+    const scope = 'calendar:' + month;
+    const result = calendarSelection(order, selectionAnchors.get(scope), target, shift, checked);
+    selectionAnchors.set(scope, result.anchor);
+    setSelected(result.items, result.checked);
+  }
+
   function selectCheckbox(item, scope, order) {
     const box = element('input');
     box.type = 'checkbox';
@@ -402,6 +434,10 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     box.disabled = !item.editable || Boolean(bulkJob?.saving);
     if (!item.editable) box.title = 'This release cannot be edited until its upload is verified.';
     box.onclick = event => {
+      if (scope.startsWith('calendar:')) {
+        applyCalendarSelection({ key: item.key }, box.checked, event.shiftKey, order());
+        return;
+      }
       const range = selectionRange(order(), selectionAnchors.get(scope), item.key, event.shiftKey);
       if (!event.shiftKey || !range.some(entry => entry.key === selectionAnchors.get(scope))) selectionAnchors.set(scope, item.key);
       setSelected(range, box.checked);
@@ -513,7 +549,11 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
         button.classList.add('has-releases');
         button.append(element('small', String(releases.length)));
       }
-      button.onclick = () => {
+      button.onclick = event => {
+        if (event.shiftKey) {
+          applyCalendarSelection({ day: key }, true, true);
+          return;
+        }
         selectedDay = key;
         renderCalendar();
         ui.calendarPreviewTitle.textContent = dayHeading(key);
@@ -532,11 +572,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
         dayBox.dataset.selectionDay = key;
         dayBox.setAttribute('aria-label', 'Select all releases on ' + key);
         dayBox.onclick = event => {
-          const group = [...entries.keys()].sort().map(key => ({ key }));
-          const scope = 'calendar-days:' + month;
-          const range = selectionRange(group, selectionAnchors.get(scope), key, event.shiftKey);
-          if (!event.shiftKey || !selectionAnchors.has(scope)) selectionAnchors.set(scope, key);
-          setSelected(range.flatMap(day => entries.get(day.key) || []), dayBox.checked);
+          applyCalendarSelection({ day: key }, dayBox.checked, event.shiftKey);
         };
         dayHeader.append(dayBox);
       }
