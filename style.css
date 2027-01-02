@@ -348,3 +348,27 @@ main{max-width:1390px;width:100%;padding:24px clamp(14px,3vw,40px) 48px;margin:0
   .schedule-dialog{padding:14px}
   .schedule-preview-link img,.schedule-placeholder{width:82px;height:54px}
 }
+
+/* Shared video selection and bulk edit controls */
+.calendar-day-header{display:flex;align-items:center;gap:5px}
+.calendar-day-header .calendar-day{flex:1;min-width:0}
+.calendar-date-checkbox{width:16px;height:16px}
+.day.day-selected{border-color:#598f7d;background:#202e2c}
+.day .calendar-release-item{display:flex;align-items:flex-start;gap:6px}
+.calendar-release-item>div{min-width:0}
+.calendar-release-item .schedule-checkbox{height:16px;width:16px;margin-top:2px}
+.day ul:has(.calendar-release-item){list-style:none;padding-left:0}
+.selection-hint{font-size:.82rem;margin:5px 0 10px}
+.preview-selection{justify-content:space-between;align-items:center;margin-top:12px}
+.bulk-schedule-heading{border-top:1px solid #383e49;padding-top:12px}
+#bulkScheduleForm h3{font-size:1rem;margin:14px 0 4px}
+.schedule-change-list pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.85rem;background:#121417;padding:8px;margin:4px 0;border-radius:5px;max-height:155px;overflow:auto}
+.schedule-change-list details{margin:5px 0}
+.schedule-change-list summary{cursor:pointer;font-size:.85rem;color:#a5e4cd}
+@media(max-width:640px){
+  .calendar-day-header{flex-direction:column;gap:1px}
+  .calendar-date-checkbox{margin:3px 0!important;width:19px!important;height:19px!important}
+  .day.day-selected{border-radius:8px;outline:1px solid #598f7d}
+  .calendar-agenda li a.schedule-preview-link{display:flex}
+  .schedule-selection button{min-height:44px}
+}

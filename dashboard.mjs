@@ -60,6 +60,64 @@ export function rescheduledRelease(at, days, time = '', now = Date.now()) {
   return new Date(timestamp).toISOString();
 }
 
+// Use the displayed order, never hidden search results, for range selection.
+export function selectionRange(items, anchor, target, shift) {
+  const end = items.findIndex(item => item.key === target);
+  if (end === -1) return [];
+  const start = shift ? items.findIndex(item => item.key === anchor) : -1;
+  return items.slice(start === -1 ? end : Math.min(start, end), start === -1 ? end + 1 : Math.max(start, end) + 1);
+}
+
+export function buildBulkChanges(items, { titleAppend = '', descriptionAppend = '', days = 0, time = '' }, now = Date.now()) {
+  const changes = [];
+  let skippedSchedule = 0;
+  if (!Number.isSafeInteger(days) || Math.abs(days) > 3650) throw new Error('Enter a whole number of days (up to 3,650).');
+  for (const item of items) {
+    const patch = {};
+    if (titleAppend) {
+      patch.title = item.title + titleAppend;
+      if (!patch.title.trim() || [...patch.title].length > 100 || /[<>]/.test(patch.title)) throw new Error(item.title + ': resulting title must be 1–100 characters without angle brackets.');
+    }
+    if (descriptionAppend) {
+      patch.description = (item.description || '') + descriptionAppend.replace(/\r\n?/g, '\n');
+      if (new TextEncoder().encode(patch.description).length > 5000 || /[<>]/.test(patch.description)) throw new Error(item.title + ': resulting description exceeds 5,000 bytes or contains angle brackets.');
+    }
+    if (days || time) {
+      if (!item.scheduleEditable) skippedSchedule++;
+      else {
+        try {
+          const release = rescheduledRelease(item.at, days, time, now);
+          if (Date.parse(release) !== Date.parse(item.at)) {
+            if (item.id && Date.parse(release) <= now + 60000) throw new Error('Choose YouTube release times at least one minute in the future.');
+            patch.release = release;
+          }
+        } catch (error) { throw new Error(item.title + ': ' + error.message); }
+      }
+    }
+    if (Object.keys(patch).length) changes.push({ ...item, patch });
+  }
+  return { changes, skippedSchedule };
+}
+
+// Build a minimal update preserving unrelated writable fields and reject stale previews.
+export function bulkVideoUpdate(item, latest, channelId) {
+  if (!latest || latest.id !== item.id || latest.snippet.channelId !== channelId) throw new Error('YouTube could not verify ownership.');
+  const { patch } = item;
+  const body = { id: item.id };
+  if ('title' in patch || 'description' in patch) {
+    const snippet = latest.snippet;
+    if (('title' in patch && snippet.title !== item.title) || ('description' in patch && (snippet.description || '') !== (item.description || ''))) throw new Error('Title or description changed. Refresh before retrying.');
+    const { categoryId, tags, defaultLanguage, defaultAudioLanguage } = snippet;
+    body.snippet = { title: patch.title ?? snippet.title, description: patch.description ?? (snippet.description || ''), categoryId, tags, defaultLanguage, defaultAudioLanguage };
+  }
+  if ('release' in patch) {
+    if (visibility(latest) !== 'Scheduled' || Date.parse(latest.status.publishAt) !== Date.parse(item.at)) throw new Error('Schedule changed. Refresh before retrying.');
+    const { embeddable, publicStatsViewable, license, selfDeclaredMadeForKids } = latest.status;
+    body.status = { privacyStatus: 'private', publishAt: patch.release, embeddable, publicStatsViewable, license, selfDeclaredMadeForKids };
+  }
+  return body;
+}
+
 const videoRelease = video => visibility(video) === 'Scheduled' ? video.status.publishAt : video.snippet.publishedAt;
 const draftSelectable = clip => !clip.videoId && !clip.session && !clip.finalSent && !clip.review;
 const remoteKey = id => 'video:' + id;
@@ -198,13 +256,14 @@ function videoId(input) {
   throw new Error('Enter a YouTube video ID, watch link, or Shorts link.');
 }
 
-export function dashboard(ui, { request, currentClips, currentChannel, uploadState, authorizeVideoEditing, originalVideoFile, onMissingVideo, saveReschedules }) {
+export function dashboard(ui, { request, currentClips, currentChannel, uploadState, authorizeVideoEditing, originalVideoFile, onMissingVideo, saveBulkEdits }) {
   let month = dateKey(Date.now()).slice(0, 7);
   let selectedDay = dateKey(Date.now());
   let activeView;
-  let selectionMode = false;
+  const selectionAnchors = new Map();
   const selectedReleases = new Map();
   let bulkJob;
+  let bulkOpening = false;
   let calendarLoading = false;
   let calendarLoadError = '';
   const mobileViewport = matchMedia('(max-width: 640px)');
@@ -261,7 +320,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     channelKey = id;
     videos = new Map();
     selectedReleases.clear();
-    selectionMode = false;
+    selectionAnchors.clear();
     if (!bulkJob?.saving && ui.bulkScheduleDialog.open) ui.bulkScheduleDialog.close();
     nextContent = nextComments = dailyReport = null;
     communityRequest++;
@@ -285,7 +344,8 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     const state = visibility(video);
     return {
       key: remoteKey(video.id), at: videoRelease(video), title: video.snippet.title, state,
-      id: video.id, video, editable: state === 'Scheduled' && video.snippet.channelId === currentChannel()?.id,
+      id: video.id, video, description: video.snippet.description || '', editable: video.snippet.channelId === currentChannel()?.id,
+      scheduleEditable: state === 'Scheduled' && video.snippet.channelId === currentChannel()?.id,
     };
   }
 
@@ -304,10 +364,11 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     for (const clip of currentClips()) {
       if (!clip.release || (clip.videoId && videos.has(clip.videoId))) continue;
       add({ key: draftKey(clip.key), clipKey: clip.key, at: clip.release, title: clip.title,
-        state: clip.videoId ? 'Upload unverified' : 'Local draft', id: clip.videoId,
-        editable: draftSelectable(clip) && (!clip.channelId || clip.channelId === currentChannel()?.id) });
+        state: clip.videoId ? 'Upload unverified' : 'Local draft', id: clip.videoId, description: clip.description || '',
+        editable: draftSelectable(clip) && (!clip.channelId || clip.channelId === currentChannel()?.id),
+        scheduleEditable: draftSelectable(clip) && (!clip.channelId || clip.channelId === currentChannel()?.id) });
     }
-    for (const items of entries.values()) items.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    for (const items of entries.values()) items.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.key.localeCompare(b.key));
     return entries;
   }
 
@@ -318,48 +379,67 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       && video.snippet.title.toLowerCase().includes(query));
   }
 
+  function calendarOrder(entries = calendarEntries()) {
+    return [...entries.values()].flat().sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.key.localeCompare(b.key));
+  }
+
   function setSelected(items, checked) {
     for (const item of items) {
       if (!item.editable) continue;
       if (checked) selectedReleases.set(item.key, item);
       else selectedReleases.delete(item.key);
     }
-    renderContent();
+    updateSelectionTools(calendarEntries());
   }
 
-  function selectCheckbox(item) {
+  function selectCheckbox(item, scope, order) {
     const box = element('input');
     box.type = 'checkbox';
     box.className = 'schedule-checkbox';
+    box.dataset.selectionKey = item.key;
     box.setAttribute('aria-label', 'Select ' + item.title);
     box.checked = selectedReleases.has(item.key);
-    box.onchange = () => setSelected([item], box.checked);
+    box.disabled = !item.editable || Boolean(bulkJob?.saving);
+    if (!item.editable) box.title = 'This release cannot be edited until its upload is verified.';
+    box.onclick = event => {
+      const range = selectionRange(order(), selectionAnchors.get(scope), item.key, event.shiftKey);
+      if (!event.shiftKey || !range.some(entry => entry.key === selectionAnchors.get(scope))) selectionAnchors.set(scope, item.key);
+      setSelected(range, box.checked);
+    };
     return box;
   }
 
   function updateSelectionTools(entries) {
     const count = selectedReleases.size;
-    const locked = Boolean(bulkJob?.saving);
+    const locked = Boolean(bulkJob?.saving || bulkOpening);
+    for (const box of document.querySelectorAll('[data-selection-key]')) box.checked = selectedReleases.has(box.dataset.selectionKey);
+    for (const box of ui.calendarGrid.querySelectorAll('[data-selection-day]')) {
+      const eligible = (entries.get(box.dataset.selectionDay) || []).filter(item => item.editable);
+      const checked = eligible.filter(item => selectedReleases.has(item.key)).length;
+      box.checked = eligible.length > 0 && checked === eligible.length;
+      box.indeterminate = checked > 0 && checked < eligible.length;
+      const cell = box.closest('.day');
+      cell.classList.toggle('day-selected', checked > 0);
+      box.disabled = locked || !eligible.length;
+    }
     for (const [prefix, visible] of [
-      ['calendar', [...entries.values()].flat()],
+      ['calendar', calendarOrder(entries)],
       ['content', filteredContent().map(videoEntry)],
     ]) {
       const eligible = visible.filter(item => item.editable);
       const all = eligible.length > 0 && eligible.every(item => selectedReleases.has(item.key));
-      const toggle = ui[prefix + 'Select'];
-      toggle.setAttribute('aria-pressed', String(selectionMode));
-      toggle.textContent = selectionMode ? 'Done selecting' : prefix === 'calendar' ? 'Select releases' : 'Select scheduled';
-      toggle.disabled = locked;
       const controls = [ui[prefix + 'SelectAll'], ui[prefix + 'Clear'], ui[prefix + 'Reschedule']];
-      for (const control of controls) control.hidden = !selectionMode;
       controls[0].textContent = all ? (prefix === 'calendar' ? 'Deselect month' : 'Deselect visible') : (prefix === 'calendar' ? 'Select month' : 'Select visible');
       controls[0].disabled = locked || !eligible.length;
-      controls[0].onclick = () => setSelected(eligible, !all);
+      controls[0].onclick = () => { selectionAnchors.clear(); setSelected(eligible, !all); };
       controls[1].disabled = locked || !count;
       controls[2].disabled = locked || !count;
-      ui[prefix + 'Selected'].textContent = selectionMode ? count + ' selected' + (count && eligible.filter(item => selectedReleases.has(item.key)).length !== count ? ' (includes other dates/views)' : '') : '';
+      ui[prefix + 'Selected'].textContent = count + ' selected' + (count && eligible.filter(item => selectedReleases.has(item.key)).length !== count ? ' (includes other dates/views)' : '');
+      controls[2].textContent = count ? 'Actions (' + count + ')' : 'Actions';
     }
-    ui.contentSelectionNote.hidden = !selectionMode;
+    ui.calendarPreviewSelected.textContent = count + ' selected';
+    ui.calendarPreviewActions.textContent = count ? 'Actions (' + count + ')' : 'Actions';
+    ui.calendarPreviewActions.disabled = locked || !count;
   }
 
   function dayHeading(key) {
@@ -373,7 +453,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     list.className = 'schedule-previews';
     for (const item of items) {
       const row = element('li');
-      if (selectionMode && item.editable) row.append(selectCheckbox(item));
+      row.append(selectCheckbox(item, 'calendar:' + month, () => calendarOrder()));
       const link = item.id ? videoPageLink(item.id, item.title, item.video) : element('a', item.title);
       if (!item.id) link.href = '#queue';
       link.classList.add('schedule-preview-link');
@@ -424,30 +504,50 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       const key = day.toISOString().slice(0, 10);
       const releases = entries.get(key) || [];
       const eligible = releases.filter(item => item.editable);
-      const checked = eligible.filter(item => selectedReleases.has(item.key)).length;
       const button = element('button', String(day.getUTCDate()));
       button.className = 'calendar-day';
       button.type = 'button';
-      button.setAttribute('aria-label', key + ', ' + releases.length + ' release(s)' + (selectionMode ? ', ' + checked + ' selected' : ''));
-      button.setAttribute('aria-pressed', String(selectionMode ? eligible.length > 0 && checked === eligible.length : key === selectedDay));
-      if (selectionMode && checked && checked !== eligible.length) button.classList.add('partly-selected');
+      button.setAttribute('aria-label', key + ', ' + releases.length + ' release(s)');
+      button.setAttribute('aria-pressed', String(key === selectedDay));
       if (releases.length) {
         button.classList.add('has-releases');
         button.append(element('small', String(releases.length)));
       }
       button.onclick = () => {
         selectedDay = key;
-        if (selectionMode) return setSelected(eligible, checked !== eligible.length);
         renderCalendar();
         ui.calendarPreviewTitle.textContent = dayHeading(key);
         ui.calendarPreviewItems.replaceChildren(releaseCards(releases));
         if (!ui.calendarPreviewDialog.open) ui.calendarPreviewDialog.showModal();
       };
-      cell.append(button);
+      const dayHeader = element('div');
+      dayHeader.className = 'calendar-day-header';
+      dayHeader.append(button);
+      if (eligible.length) {
+        const dayBox = element('input');
+        dayBox.type = 'checkbox';
+        dayBox.className = 'schedule-checkbox calendar-date-checkbox';
+        dayBox.dataset.selectionDay = key;
+        dayBox.setAttribute('aria-label', 'Select all releases on ' + key);
+        dayBox.onclick = event => {
+          const group = [...entries.keys()].sort().map(key => ({ key }));
+          const scope = 'calendar-days:' + month;
+          const range = selectionRange(group, selectionAnchors.get(scope), key, event.shiftKey);
+          if (!event.shiftKey || !selectionAnchors.has(scope)) selectionAnchors.set(scope, key);
+          setSelected(range.flatMap(day => entries.get(day.key) || []), dayBox.checked);
+        };
+        dayHeader.append(dayBox);
+      }
+      cell.append(dayHeader);
       const list = element('ul');
       for (const item of releases) {
         const row = element('li');
-        row.append(element('span', item.title), element('small', easternClock(item.at).slice(11) + ' · ' + item.state));
+        row.className = 'calendar-release-item';
+        const info = element('div');
+        const title = item.id ? videoPageLink(item.id, item.title) : element('a', item.title);
+        if (!item.id) title.href = '#queue';
+        info.append(title, element('small', easternClock(item.at).slice(11) + ' · ' + item.state));
+        row.append(selectCheckbox(item, 'calendar:' + month, () => calendarOrder()), info);
         list.append(row);
       }
       if (list.children.length) cell.append(list);
@@ -665,7 +765,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       const item = videoEntry(video);
       const title = element('div');
       title.className = 'content-select-row';
-      if (selectionMode && item.editable) title.append(selectCheckbox(item));
+      title.append(selectCheckbox(item, 'content', () => filteredContent().map(videoEntry)));
       title.append(videoPageLink(video.id, video.snippet.title, video));
       tableRow(ui.contentRows, [
         title, item.state,
@@ -677,36 +777,40 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     renderCalendar();
   }
 
-  function toggleSelection() {
-    selectionMode = !selectionMode;
-    if (!selectionMode) selectedReleases.clear();
-    renderContent();
-  }
-
-  ui.calendarSelect.onclick = ui.contentSelect.onclick = toggleSelection;
-  ui.calendarClear.onclick = ui.contentClear.onclick = () => { selectedReleases.clear(); renderContent(); };
+  ui.calendarClear.onclick = ui.contentClear.onclick = () => { selectedReleases.clear(); selectionAnchors.clear(); updateSelectionTools(calendarEntries()); };
   ui.closeCalendarPreview.onclick = () => ui.calendarPreviewDialog.close();
   ui.closeBulkSchedule.onclick = () => { if (!bulkJob?.saving) ui.bulkScheduleDialog.close(); };
   ui.bulkScheduleDialog.addEventListener('cancel', event => { if (bulkJob?.saving) event.preventDefault(); });
 
   function previewSchedule() {
     if (!bulkJob || bulkJob.saving) return;
-    const days = ui.bulkScheduleDays.valueAsNumber;
-    const time = ui.bulkScheduleTime.value;
+    const options = {
+      titleAppend: ui.bulkTitleAppend.value,
+      descriptionAppend: ui.bulkDescriptionAppend.value,
+      days: ui.bulkScheduleDays.disabled ? 0 : ui.bulkScheduleDays.valueAsNumber,
+      time: ui.bulkScheduleTime.disabled ? '' : ui.bulkScheduleTime.value,
+    };
     ui.bulkSchedulePreview.replaceChildren();
     ui.bulkScheduleApply.disabled = true;
     try {
-      const changes = bulkJob.items.map(item => ({ ...item, release: rescheduledRelease(item.at, days, time) }))
-        .filter(item => Date.parse(item.release) !== Date.parse(item.at));
-      if (changes.some(item => item.id && Date.parse(item.release) <= Date.now() + 60000)) throw new Error('Choose YouTube release times at least one minute in the future.');
+      const { changes, skippedSchedule } = buildBulkChanges(bulkJob.items, options);
       for (const item of changes) {
         const row = element('div');
-        row.append(element('strong', item.title),
-          element('small', easternClock(item.at).replace('T', ' ') + ' → ' + easternClock(item.release).replace('T', ' ') + ' ET'));
+        row.append(element('strong', item.title));
+        if ('title' in item.patch) row.append(element('small', 'Title → ' + item.patch.title));
+        if ('description' in item.patch) {
+          const details = element('details');
+          details.append(element('summary', 'Description preview'));
+          const before = element('pre', item.description || '(empty)');
+          const after = element('pre', item.patch.description);
+          details.append(element('small', 'Before'), before, element('small', 'After'), after);
+          row.append(details);
+        }
+        if ('release' in item.patch) row.append(element('small', easternClock(item.at).replace('T', ' ') + ' → ' + easternClock(item.patch.release).replace('T', ' ') + ' ET'));
         ui.bulkSchedulePreview.append(row);
       }
       bulkJob.changes = changes;
-      ui.bulkScheduleStatus.textContent = changes.length ? changes.length + ' release(s) will change. Existing visibility and other video settings will be kept.' : 'No release times will change.';
+      ui.bulkScheduleStatus.textContent = (changes.length ? changes.length + ' video(s) will change. Other settings stay unchanged.' : 'Enter text or shift a schedule to preview changes.') + (skippedSchedule ? ' Schedule changes skipped for ' + skippedSchedule + ' non-scheduled video(s).' : '');
       ui.bulkScheduleApply.disabled = !changes.length;
       ui.bulkScheduleApply.textContent = 'Apply ' + changes.length + ' change(s)';
     } catch (error) {
@@ -715,41 +819,53 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     }
   }
 
-  ui.bulkScheduleDays.oninput = ui.bulkScheduleTime.oninput = previewSchedule;
+  for (const input of [ui.bulkTitleAppend, ui.bulkDescriptionAppend, ui.bulkScheduleDays, ui.bulkScheduleTime]) input.oninput = previewSchedule;
   for (const [button, days] of [[ui.bulkScheduleEarlier, -1], [ui.bulkScheduleLater, 1]]) {
     button.onclick = () => { ui.bulkScheduleDays.value = days; previewSchedule(); };
   }
 
   async function openBulkSchedule() {
-    if (!selectedReleases.size || bulkJob?.saving) return;
+    if (!selectedReleases.size || bulkJob?.saving || bulkOpening || ui.bulkScheduleDialog.open) return;
     const items = [...selectedReleases.values()];
     const channel = currentChannel();
     if (items.some(item => item.id) && !channel?.canEditVideos) {
+      bulkOpening = true;
+      updateSelectionTools(calendarEntries());
       try {
         await authorizeVideoEditing();
-        if (currentChannel()?.id !== channel?.id) throw new Error('The connected channel changed. Select your releases again.');
+        if (currentChannel()?.id !== channel?.id) throw new Error('The connected channel changed. Select your videos again.');
       } catch (error) {
-        ui.calendarSelected.textContent = ui.contentSelected.textContent = error.message;
+        bulkOpening = false;
+        updateSelectionTools(calendarEntries());
+        ui.calendarSelected.textContent = ui.contentSelected.textContent = ui.calendarPreviewSelected.textContent = error.message;
         return;
       }
+      bulkOpening = false;
+      updateSelectionTools(calendarEntries());
     }
     bulkJob = { items, channel: currentChannel(), changes: [] };
+    const scheduleCount = items.filter(item => item.scheduleEditable).length;
+    ui.bulkScheduleTitle.textContent = 'Bulk edit ' + items.length + ' selected video(s)';
+    ui.bulkTitleAppend.value = ui.bulkDescriptionAppend.value = '';
     ui.bulkScheduleDays.value = '0';
     ui.bulkScheduleTime.value = '';
     ui.bulkScheduleFields.disabled = false;
+    for (const input of [ui.bulkScheduleDays, ui.bulkScheduleTime, ui.bulkScheduleEarlier, ui.bulkScheduleLater]) input.disabled = !scheduleCount;
+    ui.bulkScheduleEligible.textContent = scheduleCount + ' of ' + items.length + ' selected videos have editable schedules.';
     ui.closeBulkSchedule.disabled = false;
+    if (ui.calendarPreviewDialog.open) ui.calendarPreviewDialog.close();
     previewSchedule();
     ui.bulkScheduleDialog.showModal();
   }
 
-  ui.calendarReschedule.onclick = ui.contentReschedule.onclick = openBulkSchedule;
+  ui.calendarReschedule.onclick = ui.contentReschedule.onclick = ui.calendarPreviewActions.onclick = openBulkSchedule;
 
   ui.bulkScheduleForm.onsubmit = async event => {
     event.preventDefault();
     const job = bulkJob;
     if (!job || job.saving || !job.changes.length) return;
     if (uploadState().running) {
-      ui.bulkScheduleStatus.textContent = 'Pause or finish the current upload before rescheduling.';
+      ui.bulkScheduleStatus.textContent = 'Pause or finish the current upload before bulk editing.';
       return;
     }
     job.saving = true;
@@ -761,31 +877,33 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     try {
       if (historyRequest) await historyRequest.promise;
       const latest = new Map();
-      if (remote.length && (!job.channel?.canEditVideos || currentChannel() !== job.channel)) throw new Error('Reconnect the selected YouTube channel before rescheduling.');
-      // Preflight all selected videos before the first write.
+      if (remote.length && (!job.channel?.canEditVideos || currentChannel() !== job.channel)) throw new Error('Reconnect the selected YouTube channel before editing.');
       for (let start = 0; start < remote.length; start += 50) {
         for (const video of await videoDetails(remote.slice(start, start + 50).map(item => item.id))) latest.set(video.id, video);
       }
+      const bodies = new Map();
       for (const item of remote) {
-        const video = latest.get(item.id);
-        if (!video || video.snippet.channelId !== job.channel.id || visibility(video) !== 'Scheduled' || Date.parse(video.status.publishAt) !== Date.parse(item.at)) {
-          throw new Error(item.title + ': the YouTube schedule changed. Close this window and refresh before retrying.');
-        }
+        try { bodies.set(item.id, bulkVideoUpdate(item, latest.get(item.id), job.channel.id)); }
+        catch (error) { throw new Error(item.title + ': ' + error.message); }
       }
-      if (job.changes.some(item => Date.parse(item.release) <= Date.now())) throw new Error('A new release time has passed. Choose future times.');
+      if (job.changes.some(item => item.patch.release && Date.parse(item.patch.release) <= Date.now())) throw new Error('A new release time has passed. Choose future times.');
       for (const item of remote) {
         if (currentChannel() !== job.channel) { failures.push(item.title + ': channel disconnected or changed.'); continue; }
         try {
-          if (Date.parse(item.release) <= Date.now() + 60000) throw new Error('The new release is less than a minute away. Choose a later time to avoid immediate publication.');
+          if (item.patch.release && Date.parse(item.patch.release) <= Date.now() + 60000) throw new Error('The new release is less than a minute away. Choose a later time to avoid immediate publication.');
           ui.bulkScheduleStatus.textContent = 'Saving ' + (results.length + failures.length + 1) + ' of ' + remote.length + ' on YouTube…';
           const video = latest.get(item.id);
-          const { embeddable, publicStatsViewable, license, selfDeclaredMadeForKids } = video.status;
-          const response = await request('https://www.googleapis.com/youtube/v3/videos?part=status', {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: item.id, status: { privacyStatus: 'private', publishAt: item.release, embeddable, publicStatsViewable, license, selfDeclaredMadeForKids } }),
+          const body = bodies.get(item.id);
+          const part = Object.keys(body).filter(key => key !== 'id').join(',');
+          const response = await request('https://www.googleapis.com/youtube/v3/videos?' + new URLSearchParams({ part }), {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
           });
-          const updated = { ...video, ...response, status: { ...video.status, ...response.status } };
-          if (Date.parse(updated.status.publishAt) !== Date.parse(item.release)) throw new Error('YouTube did not confirm the new schedule. Refresh to check.');
+          if (('title' in item.patch && response.snippet?.title !== item.patch.title) ||
+              ('description' in item.patch && response.snippet?.description !== item.patch.description) ||
+              (item.patch.release && Date.parse(response.status?.publishAt) !== Date.parse(item.patch.release))) {
+            throw new Error('YouTube did not confirm every change. Refresh to check before retrying.');
+          }
+          const updated = { ...video, ...response, snippet: { ...video.snippet, ...response.snippet }, status: { ...video.status, ...response.status } };
           if (currentChannel() === job.channel) {
             videos.set(item.id, updated);
             if (communityVideos.has(item.id)) communityVideos.set(item.id, updated);
@@ -796,7 +914,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       }
       if (drafts.length || results.length) {
         try {
-          await saveReschedules(drafts, results, job.channel?.id, currentChannel() === job.channel ? [...videos.values()].filter(video => visibility(video) === 'Scheduled').map(video => video.status.publishAt) : []);
+          await saveBulkEdits(drafts, results, job.channel?.id, currentChannel() === job.channel ? [...videos.values()].filter(video => visibility(video) === 'Scheduled').map(video => video.status.publishAt) : []);
           for (const item of drafts) selectedReleases.delete(item.key);
           results.push(...drafts);
         } catch (error) {
@@ -806,9 +924,10 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     } catch (error) { failures.push(error.message); }
     finally {
       job.saving = false;
+      selectionAnchors.clear();
       ui.closeBulkSchedule.disabled = false;
       ui.bulkSchedulePreview.replaceChildren(...failures.map(message => element('p', message)));
-      ui.bulkScheduleStatus.textContent = results.length + ' of ' + job.changes.length + ' release(s) updated.' + (failures.length ? ' Review errors, then close and refresh before retrying.' : ' Changes saved.');
+      ui.bulkScheduleStatus.textContent = results.length + ' of ' + job.changes.length + ' video(s) updated.' + (failures.length ? ' Review errors, then close and refresh before retrying.' : ' Changes saved.');
       ui.bulkScheduleApply.textContent = 'Finished';
       ui.bulkScheduleFields.disabled = ui.bulkScheduleApply.disabled = true;
       renderContent();
@@ -1451,14 +1570,14 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     if (!force && contentChannel === currentChannel() && !nextContent) return;
     calendarLoading = true;
     calendarLoadError = '';
-    if (force) selectedReleases.clear();
+    if (force) { selectedReleases.clear(); selectionAnchors.clear(); }
     renderCalendar();
     try { await loadHistory(force); }
     finally { calendarLoading = false; renderCalendar(); }
   }
   ui.refreshCalendar.onclick = () => refreshCalendar(true);
-  ui.contentSearch.oninput = ui.contentFilter.onchange = renderContent;
-  ui.loadContent.onclick = () => { selectedReleases.clear(); renderContent(); return loadHistory(true); };
+  ui.contentSearch.oninput = ui.contentFilter.onchange = () => { selectionAnchors.delete('content'); renderContent(); };
+  ui.loadContent.onclick = () => { selectedReleases.clear(); selectionAnchors.clear(); renderContent(); return loadHistory(true); };
   ui.moreContent.onclick = () => loadHistory();
   function syncAnalyticsDateFields() {
     ui.analyticsFromField.hidden = ui.analyticsToField.hidden = ui.analyticsDays.value !== 'custom';

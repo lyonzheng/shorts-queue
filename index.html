@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Shorts Queue</title>
-<link rel="stylesheet" href="style.css?v=35">
+<link rel="stylesheet" href="style.css?v=36">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=46" type="module"></script>
+<script src="app.js?v=47" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -172,7 +172,8 @@
 <div class="actions"><button id="prevMonth">Previous month</button><button id="nextMonth">Next month</button><button id="todayMonth">This month</button><button id="refreshCalendar" type="button">Refresh from YouTube</button></div>
 <h3 id="calendarMonth"></h3>
 <p id="calendarNote" class="muted" role="status"></p>
-<div class="actions schedule-selection"><button id="calendarSelect" type="button" aria-pressed="false">Select releases</button><button id="calendarSelectAll" type="button" hidden>Select month</button><button id="calendarClear" type="button" hidden>Clear</button><button id="calendarReschedule" class="primary" type="button" hidden>Reschedule</button><span id="calendarSelected" role="status"></span></div>
+<div class="actions schedule-selection"><button id="calendarSelectAll" type="button">Select month</button><button id="calendarClear" type="button" disabled>Clear</button><button id="calendarReschedule" class="primary" type="button" disabled>Actions</button><span id="calendarSelected" role="status"></span></div>
+<p class="muted selection-hint">Check individual releases or whole dates. Shift-click selects a range.</p>
 <div class="table calendar-wrap"><div id="calendarGrid" class="calendar"></div></div>
 <div id="calendarAgenda" class="calendar-agenda" aria-live="polite"></div>
 </section>
@@ -180,8 +181,8 @@
 <h2 id="content-title">Channel content</h2>
 <div class="actions"><button id="loadContent">Refresh from YouTube</button><button id="moreContent" disabled>Load remaining history</button></div>
 <div class="fields"><label>Search loaded videos<input id="contentSearch" type="search"></label><label>Visibility<select id="contentFilter"><option value="">All</option><option>Public</option><option>Private</option><option>Scheduled</option><option>Unlisted</option></select></label></div>
-<div class="actions schedule-selection"><button id="contentSelect" type="button" aria-pressed="false">Select scheduled</button><button id="contentSelectAll" type="button" hidden>Select visible</button><button id="contentClear" type="button" hidden>Clear</button><button id="contentReschedule" class="primary" type="button" hidden>Reschedule</button><span id="contentSelected" role="status"></span></div>
-<p class="muted" id="contentSelectionNote" hidden>Only scheduled videos can be selected. Dates are shown in Eastern Time.</p>
+<div class="actions schedule-selection"><button id="contentSelectAll" type="button">Select visible</button><button id="contentClear" type="button" disabled>Clear</button><button id="contentReschedule" class="primary" type="button" disabled>Actions</button><span id="contentSelected" role="status"></span></div>
+<p class="muted selection-hint">Shift-click checkboxes to select a range. Schedule changes apply only to scheduled videos.</p>
 <p id="contentStatus" role="status"></p>
 <div class="table"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">Title</th><th role="columnheader">Visibility</th><th role="columnheader">Date</th><th role="columnheader">Lifetime views</th><th role="columnheader">Likes</th><th role="columnheader">Comments</th></tr></thead><tbody role="rowgroup" id="contentRows"></tbody></table></div>
 </section>
@@ -290,15 +291,20 @@
 <dialog id="calendarPreviewDialog" class="schedule-dialog" aria-labelledby="calendarPreviewTitle">
 <div class="bar"><h2 id="calendarPreviewTitle">Releases</h2><button id="closeCalendarPreview" type="button">Close</button></div>
 <div id="calendarPreviewItems"></div>
+<div class="actions preview-selection"><span id="calendarPreviewSelected" role="status"></span><button id="calendarPreviewActions" class="primary" type="button" disabled>Actions</button></div>
 </dialog>
 <dialog id="bulkScheduleDialog" class="schedule-dialog" aria-labelledby="bulkScheduleTitle">
-<div class="bar"><h2 id="bulkScheduleTitle">Reschedule selected releases</h2><button id="closeBulkSchedule" type="button">Close</button></div>
+<div class="bar"><h2 id="bulkScheduleTitle">Bulk edit selected videos</h2><button id="closeBulkSchedule" type="button">Close</button></div>
 <form id="bulkScheduleForm">
 <fieldset id="bulkScheduleFields" class="fields">
+<label class="wide">Append to title<input id="bulkTitleAppend" type="text" placeholder="e.g.  | RE9"></label>
+<label class="wide">Append to description<textarea id="bulkDescriptionAppend" rows="4" placeholder="Optional text to add after each existing description"></textarea><small>Text is appended exactly as entered; include spaces or newlines as needed.</small></label>
+<div class="wide bulk-schedule-heading"><strong>Shift release schedule</strong><small id="bulkScheduleEligible"></small></div>
 <label>Shift by days (negative = earlier)<input id="bulkScheduleDays" type="number" step="1" value="0" required></label>
 <label>Release time (Eastern Time)<input id="bulkScheduleTime" type="time"><small>Leave empty to keep each release's current time.</small></label>
 <div class="wide actions"><button id="bulkScheduleEarlier" type="button">1 day earlier</button><button id="bulkScheduleLater" type="button">1 day later</button></div>
 </fieldset>
+<h3>Preview changes</h3>
 <div id="bulkSchedulePreview" class="schedule-change-list" aria-live="polite"></div>
 <p id="bulkScheduleStatus" role="status"></p>
 <button id="bulkScheduleApply" type="submit" class="primary">Apply changes</button>
