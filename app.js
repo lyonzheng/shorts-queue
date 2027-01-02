@@ -1,6 +1,6 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
 import { dashboard, draftEditBlock, easternClock, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=46';
-import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, assignReleaseSlots, fileDate } from './queue.mjs?v=34';
+import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, assignReleaseSlots, fileDate, matchesQueueFilter } from './queue.mjs?v=35';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
 const queuePreview = localVideoPreview(ui.queuePreviewPlayer, ui.queuePreviewStatus);
@@ -178,14 +178,7 @@ async function saveBulkEdits(drafts, remote, channelId, knownReleases) {
 }
 
 function matchingClips() {
-  const terms = ui.queueSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return clips.filter(clip => {
-    if (ui.queueFilter.value === 'history' && !clip.videoId) return false;
-    if (ui.queueFilter.value === 'pending' && (clip.videoId || clip.note || clipIssue(clip))) return false;
-    if (ui.queueFilter.value === 'attention' && !clip.note && !clipIssue(clip) && !(clip.videoId && !isUploadVerified(clip))) return false;
-    const searchable = (clip.path + ' ' + clip.title).toLowerCase();
-    return terms.every(term => searchable.includes(term));
-  });
+  return clips.filter(clip => matchesQueueFilter(clip, ui.queueFilter.value, ui.queueSearch.value));
 }
 
 function renderQueueSelection(visible = matchingClips(), pending = clips.filter(canReorder)) {
@@ -594,7 +587,7 @@ function renderQueue() {
   }
   const visible = matchingClips();
   ui.queueSearchStatus.textContent = ui.queueSearch.value.trim() || ui.queueFilter.value !== 'all'
-    ? (visible.length ? visible.length + ' of ' + clips.length + ' clips match' : 'No clips match your search.')
+    ? (visible.length ? visible.length + ' of ' + clips.length + ' clips match' : 'No clips match the current filters.')
     : '';
   renderQueueSelection(visible, pending);
   ui.queue.replaceChildren();
@@ -1214,7 +1207,7 @@ async function prepareReupload(key) {
     review: undefined, note: '' });
   await save(clips, nextCompleted);
   selectedClips.add(key);
-  ui.queueFilter.value = 'all';
+  ui.queueFilter.value = 'pending';
   message('Clip returned to preparation. Review its settings before uploading.');
 }
 

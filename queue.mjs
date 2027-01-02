@@ -23,6 +23,15 @@ export function metadataFor(clip) {
   return { snippet: { title: clip.title, description: clip.description, categoryId: '20' }, status };
 }
 
+// Pending includes every local draft, even those with errors or review flags.
+// Uploaded includes saved video IDs; the row separately displays verification status.
+export function matchesQueueFilter(clip, status = 'pending', search = '') {
+  if (status === 'pending' && clip.videoId) return false;
+  if (status === 'uploaded' && !clip.videoId) return false;
+  const searchable = (clip.path + ' ' + clip.title).toLowerCase();
+  return search.trim().toLowerCase().split(/\s+/).filter(Boolean).every(term => searchable.includes(term));
+}
+
 export const canReorder = clip => !clip.videoId;
 
 export function assignReleaseSlots(clips, prepareSlots) {
