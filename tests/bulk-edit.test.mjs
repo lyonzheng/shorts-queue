@@ -68,3 +68,9 @@ test('combined edit emits exactly snippet and status patches, preserving setting
   assert.equal(body.status.privacyStatus,'private');
   assert.equal(body.status.selfDeclaredMadeForKids,false);
 });
+
+test('selected but locked items are never included in the generated edit plan', () => {
+  const blocked = {...scheduled, key: 'locked', editable: false};
+  const result = buildBulkChanges([scheduled, blocked], {titleAppend:'!', days:1}, now);
+  assert.deepEqual(result.changes.map(item => item.key), [scheduled.key]);
+});

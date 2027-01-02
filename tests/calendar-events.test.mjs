@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dashboard, easternClock } from '../dashboard.mjs';
+import { dashboard, draftEditBlock, easternClock } from '../dashboard.mjs';
 
 // Minimal DOM fixture exercising the dashboard's real rendering and checkbox handlers.
 class Element {
@@ -37,10 +37,13 @@ class Element {
   querySelector(selector) { return this.querySelectorAll(selector)[0]; }
   addEventListener() {}
   focus() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  get valueAsNumber() { return Number(this.value); }
   click(shiftKey = false) {
     if (this.disabled) return;
     if (this.type === 'checkbox') this.checked = !this.checked;
-    this.onclick?.({ shiftKey });
+    return this.onclick?.({ shiftKey });
   }
 }
 
@@ -106,7 +109,7 @@ test('unchanged background render must not detach a checkbox between pointer dow
   } finally { f.cleanup(); }
 });
 
-test('locked final draft is a usable Shift endpoint but never enters the edit selection', () => {
+test('a locked final draft is selectable normally and by Shift-click, but excluded from edits', async () => {
   const f = fixture();
   try {
     f.clips.at(-1).session = 'started';
@@ -115,12 +118,51 @@ test('locked final draft is a usable Shift endpoint but never enters the edit se
     assert.equal(boxes.at(-1).disabled, false);
     boxes[0].click();
     boxes.at(-1).click(true);
-    assert.ok(boxes.slice(0, -1).every(box => box.checked));
-    assert.equal(boxes.at(-1).checked, false);
-    assert.match(f.ui.calendarSelected.textContent, /^4 selected · 1 locked:.*started upload/);
+    assert.ok(boxes.every(box => box.checked));
+    assert.equal(f.ui.calendarSelected.textContent, '5 selected (1 not editable)');
+    await f.ui.calendarReschedule.click();
+    assert.match(f.ui.bulkBlocked.children[0].textContent, /started upload/);
+    assert.equal(f.ui.bulkScheduleTitle.textContent, 'Bulk edit 5 selected video(s)');
+    f.ui.bulkTitleAppend.value = ' updated';
+    f.ui.bulkTitleAppend.oninput();
+    assert.equal(f.ui.bulkSchedulePreview.children.length, 4);
+    assert.equal(f.ui.bulkScheduleApply.textContent, 'Apply 4 change(s)');
+    f.ui.bulkScheduleDialog.close();
     f.ui.calendarClear.click();
     boxes.at(-1).click();
-    assert.match(f.ui.calendarSelected.textContent, /^0 selected · 1 locked:/);
-    assert.equal(boxes.at(-1).checked, false);
+    assert.equal(boxes.at(-1).checked, true);
+    assert.equal(f.ui.calendarSelected.textContent, '1 selected (1 not editable)');
+    await f.ui.calendarReschedule.click();
+    assert.equal(f.ui.bulkScheduleApply.disabled, true);
+    assert.match(f.ui.bulkScheduleStatus.textContent, /None of the selected videos/);
+  } finally { f.cleanup(); }
+});
+
+test('a local-only draft assigned to a disconnected channel remains editable', async () => {
+  const f = fixture();
+  try {
+    f.clips.at(-1).channelId = 'previous-channel';
+    f.app.render();
+    assert.equal(draftEditBlock(f.clips.at(-1)), '');
+    f.boxes().at(-1).click();
+    assert.equal(f.ui.calendarSelected.textContent, '1 selected');
+    await f.ui.calendarReschedule.click();
+    assert.equal(f.ui.bulkBlocked.hidden, true);
+    f.ui.bulkTitleAppend.value = ' updated';
+    f.ui.bulkTitleAppend.oninput();
+    assert.equal(f.ui.bulkScheduleApply.textContent, 'Apply 1 change(s)');
+  } finally { f.cleanup(); }
+});
+
+test('selection persists when an upload begins, but the draft becomes blocked in bulk edit', async () => {
+  const f = fixture();
+  try {
+    f.boxes().at(-1).click();
+    f.clips.at(-1).session = 'started';
+    f.app.render();
+    assert.equal(f.boxes().at(-1).checked, true);
+    assert.equal(f.ui.calendarSelected.textContent, '1 selected (1 not editable)');
+    await f.ui.calendarReschedule.click();
+    assert.equal(f.ui.bulkScheduleApply.disabled, true);
   } finally { f.cleanup(); }
 });

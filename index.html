@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Shorts Queue</title>
-<link rel="stylesheet" href="style.css?v=38">
+<link rel="stylesheet" href="style.css?v=39">
 <script src="https://accounts.google.com/gsi/client" async></script>
-<script src="app.js?v=50" type="module"></script>
+<script src="app.js?v=51" type="module"></script>
 </head>
 <body>
 <header class="topbar"><div class="wordmark"><span aria-hidden="true" class="play-mark">▶</span> <span>Shorts Queue<small id="mobileChannel" class="mobile-only"></small></span></div><button class="primary" data-go="queue-view">Upload</button></header>
@@ -295,6 +295,7 @@
 </dialog>
 <dialog id="bulkScheduleDialog" class="schedule-dialog" aria-labelledby="bulkScheduleTitle">
 <div class="bar"><h2 id="bulkScheduleTitle">Bulk edit selected videos</h2><button id="closeBulkSchedule" type="button">Close</button></div>
+<ul id="bulkBlocked" class="bulk-blocked" aria-label="Selected videos that will be skipped" hidden></ul>
 <form id="bulkScheduleForm">
 <fieldset id="bulkScheduleFields" class="fields">
 <label class="wide">Append to title<input id="bulkTitleAppend" type="text" placeholder="e.g.  | RE9"></label>

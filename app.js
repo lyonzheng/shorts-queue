@@ -1,5 +1,5 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, easternClock, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=44';
+import { dashboard, draftEditBlock, easternClock, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=45';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, assignReleaseSlots, fileDate } from './queue.mjs?v=34';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
@@ -147,8 +147,7 @@ async function saveBulkEdits(drafts, remote, channelId, knownReleases) {
     const remoteById = new Map(remote.map(item => [item.id, item]));
     for (const item of drafts) {
       const clip = clips.find(clip => clip.key === item.clipKey);
-      if (!clip || clip.videoId || clip.session || clip.finalSent || clip.review ||
-          (clip.channelId && clip.channelId !== channelId) ||
+      if (!clip || draftEditBlock(clip) ||
           ('title' in item.patch && clip.title !== item.title) ||
           ('description' in item.patch && (clip.description || '') !== (item.description || '')) ||
           (item.patch.release && (Date.parse(clip.release) !== Date.parse(item.at) || Date.parse(item.patch.release) <= Date.now()))) {
@@ -157,7 +156,7 @@ async function saveBulkEdits(drafts, remote, channelId, knownReleases) {
     }
     const nextClips = clips.map(clip => {
       const item = clip.videoId ? remoteById.get(clip.videoId) : draftsByKey.get(clip.key);
-      return item && (!clip.channelId || clip.channelId === channelId) ? { ...clip, ...item.patch } : clip;
+      return item && (!clip.videoId || !clip.channelId || clip.channelId === channelId) ? { ...clip, ...item.patch } : clip;
     });
     const nextCompleted = { ...completed };
     for (const [key, record] of Object.entries(nextCompleted)) {
