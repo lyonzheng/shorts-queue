@@ -144,7 +144,12 @@ export function bulkVideoUpdate(item, latest, channelId) {
 }
 
 const videoRelease = video => visibility(video) === 'Scheduled' ? video.status.publishAt : video.snippet.publishedAt;
-const draftSelectable = clip => !clip.videoId && !clip.session && !clip.finalSent && !clip.review;
+function draftEditBlock(clip, channelId) {
+  if (clip.videoId || clip.finalSent || clip.review) return 'This draft needs upload verification or review before editing.';
+  if (clip.session) return 'This draft has a started upload. Finish it or review it in the queue before editing.';
+  if (clip.channelId && clip.channelId !== channelId) return 'Reconnect the original YouTube channel to edit this draft.';
+  return '';
+}
 const remoteKey = id => 'video:' + id;
 const draftKey = key => 'draft:' + key;
 const analyticsPeriodKey = 'shorts-analytics-period';
@@ -291,6 +296,9 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   let bulkOpening = false;
   let calendarLoading = false;
   let calendarLoadError = '';
+  let calendarGridSignature;
+  let calendarAgendaSignature;
+  let calendarPreviewSignature;
   const mobileViewport = matchMedia('(max-width: 640px)');
   const moreButton = ui.mobileMore;
   const nav = moreButton.closest('nav');
@@ -388,10 +396,10 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     }
     for (const clip of currentClips()) {
       if (!clip.release || (clip.videoId && videos.has(clip.videoId))) continue;
+      const editBlock = draftEditBlock(clip, currentChannel()?.id);
       add({ key: draftKey(clip.key), clipKey: clip.key, at: clip.release, title: clip.title,
         state: clip.videoId ? 'Upload unverified' : 'Local draft', id: clip.videoId, description: clip.description || '',
-        editable: draftSelectable(clip) && (!clip.channelId || clip.channelId === currentChannel()?.id),
-        scheduleEditable: draftSelectable(clip) && (!clip.channelId || clip.channelId === currentChannel()?.id) });
+        editable: !editBlock, scheduleEditable: !editBlock, editBlock });
     }
     for (const items of entries.values()) items.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.key.localeCompare(b.key));
     return entries;
@@ -422,6 +430,12 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     const result = calendarSelection(order, selectionAnchors.get(scope), target, shift, checked);
     selectionAnchors.set(scope, result.anchor);
     setSelected(result.items, result.checked);
+    const locked = result.items.filter(item => !item.editable);
+    if (locked.length) {
+      const reason = locked[0].editBlock || 'This video cannot be edited on the connected channel.';
+      ui.calendarSelected.textContent += ' · ' + locked.length + ' locked: ' + reason;
+      ui.calendarPreviewSelected.textContent = ui.calendarSelected.textContent;
+    }
   }
 
   function selectCheckbox(item, scope, order) {
@@ -431,10 +445,18 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     box.dataset.selectionKey = item.key;
     box.setAttribute('aria-label', 'Select ' + item.title);
     box.checked = selectedReleases.has(item.key);
-    box.disabled = !item.editable || Boolean(bulkJob?.saving);
-    if (!item.editable) box.title = 'This release cannot be edited until its upload is verified.';
+    const isCalendar = scope.startsWith('calendar:');
+    if (isCalendar) box.classList.add('calendar-item-checkbox');
+    // A locked calendar item can still serve as a range endpoint. Never include it in edits.
+    box.disabled = (!item.editable && !isCalendar) || Boolean(bulkJob?.saving || bulkOpening);
+    if (!item.editable) {
+      box.title = item.editBlock || 'This video cannot be edited on the connected channel.';
+      if (isCalendar) box.setAttribute('aria-label', item.title + ' — locked; Shift-click to select editable releases through this date');
+      else box.setAttribute('aria-disabled', 'true');
+      box.classList.add('locked-selection');
+    }
     box.onclick = event => {
-      if (scope.startsWith('calendar:')) {
+      if (isCalendar) {
         applyCalendarSelection({ key: item.key }, box.checked, event.shiftKey, order());
         return;
       }
@@ -446,9 +468,14 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   }
 
   function updateSelectionTools(entries) {
+    // Drop drafts that became locked after selection (e.g. an upload started).
+    for (const item of calendarOrder(entries)) if (!item.editable) selectedReleases.delete(item.key);
     const count = selectedReleases.size;
     const locked = Boolean(bulkJob?.saving || bulkOpening);
-    for (const box of document.querySelectorAll('[data-selection-key]')) box.checked = selectedReleases.has(box.dataset.selectionKey);
+    for (const box of document.querySelectorAll('[data-selection-key]')) {
+      box.checked = selectedReleases.has(box.dataset.selectionKey);
+      box.disabled = locked || (box.classList.contains('locked-selection') && !box.classList.contains('calendar-item-checkbox'));
+    }
     for (const box of ui.calendarGrid.querySelectorAll('[data-selection-day]')) {
       const eligible = (entries.get(box.dataset.selectionDay) || []).filter(item => item.editable);
       const checked = eligible.filter(item => selectedReleases.has(item.key)).length;
@@ -504,7 +531,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
         link.lastChild.replaceWith(title);
       }
       const details = element('div');
-      details.append(link, element('small', easternClock(item.at).slice(11) + ' ET · ' + item.state));
+      details.append(link, element('small', easternClock(item.at).slice(11) + ' ET · ' + item.state + (item.editable ? '' : ' · Locked')));
       link.addEventListener('click', () => { if (ui.calendarPreviewDialog.open) ui.calendarPreviewDialog.close(); });
       row.append(details);
       list.append(row);
@@ -524,15 +551,35 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     if (!calendarLoading && currentChannel() && nextContent) ui.calendarNote.textContent += ' More history is available.';
     if (!calendarLoading && calendarLoadError) ui.calendarNote.textContent += ' Refresh failed: ' + calendarLoadError;
     ui.refreshCalendar.disabled = calendarLoading || !currentChannel() || Boolean(bulkJob?.saving);
-    ui.calendarGrid.replaceChildren(...['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => element('strong', day)));
     const first = new Date(month + '-01T12:00:00Z');
     if (!selectedDay.startsWith(month)) selectedDay = month + '-01';
     const items = entries.get(selectedDay) || [];
-    ui.calendarAgenda.replaceChildren(element('h3', dayHeading(selectedDay)), releaseCards(items));
-    if (ui.calendarPreviewDialog.open) {
+    // Compare only rendered fields. Background queue/API refreshes frequently produce
+    // new objects with identical data; replacing those checkboxes can swallow a click.
+    const renderedFields = rows => rows.map(item => [
+      item.key, item.at, item.title, item.state, item.editable, item.editBlock, item.id,
+      item.video?.snippet?.thumbnails,
+    ]);
+    const agendaSignature = JSON.stringify([selectedDay, renderedFields(items)]);
+    if (calendarAgendaSignature !== agendaSignature) {
+      calendarAgendaSignature = agendaSignature;
+      ui.calendarAgenda.replaceChildren(element('h3', dayHeading(selectedDay)), releaseCards(items));
+    }
+    if (ui.calendarPreviewDialog.open && calendarPreviewSignature !== agendaSignature) {
+      calendarPreviewSignature = agendaSignature;
       ui.calendarPreviewTitle.textContent = dayHeading(selectedDay);
       ui.calendarPreviewItems.replaceChildren(releaseCards(items));
     }
+    const gridSignature = JSON.stringify([month, renderedFields(calendarOrder(entries))]);
+    if (calendarGridSignature === gridSignature) {
+      for (const button of ui.calendarGrid.querySelectorAll('.calendar-day')) {
+        button.setAttribute('aria-pressed', String(button.dataset.day === selectedDay));
+      }
+      updateSelectionTools(entries);
+      return;
+    }
+    calendarGridSignature = gridSignature;
+    ui.calendarGrid.replaceChildren(...['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => element('strong', day)));
     for (let offset = 0; offset < first.getUTCDay(); offset++) ui.calendarGrid.append(element('span'));
     for (const day = new Date(first); day.toISOString().startsWith(month); day.setUTCDate(day.getUTCDate() + 1)) {
       const cell = element('div');
@@ -542,6 +589,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
       const eligible = releases.filter(item => item.editable);
       const button = element('button', String(day.getUTCDate()));
       button.className = 'calendar-day';
+      button.dataset.day = key;
       button.type = 'button';
       button.setAttribute('aria-label', key + ', ' + releases.length + ' release(s)');
       button.setAttribute('aria-pressed', String(key === selectedDay));
@@ -557,7 +605,8 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
         selectedDay = key;
         renderCalendar();
         ui.calendarPreviewTitle.textContent = dayHeading(key);
-        ui.calendarPreviewItems.replaceChildren(releaseCards(releases));
+        ui.calendarPreviewItems.replaceChildren(releaseCards(calendarEntries().get(key) || []));
+        calendarPreviewSignature = undefined;
         if (!ui.calendarPreviewDialog.open) ui.calendarPreviewDialog.showModal();
       };
       const dayHeader = element('div');
@@ -584,7 +633,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
         const info = element('div');
         const title = item.id ? videoPageLink(item.id, item.title) : element('a', item.title);
         if (!item.id) title.href = '#queue';
-        info.append(title, element('small', easternClock(item.at).slice(11) + ' · ' + item.state));
+        info.append(title, element('small', easternClock(item.at).slice(11) + ' · ' + item.state + (item.editable ? '' : ' · Locked')));
         row.append(selectCheckbox(item, 'calendar:' + month, () => calendarOrder()), info);
         list.append(row);
       }

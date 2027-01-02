@@ -374,3 +374,6 @@ main{max-width:1390px;width:100%;padding:24px clamp(14px,3vw,40px) 48px;margin:0
   .calendar-agenda li a.schedule-preview-link{display:flex}
   .schedule-selection button{min-height:44px}
 }
+
+/* Locked drafts remain available as range endpoints, not as edit targets. */
+.schedule-checkbox.locked-selection{opacity:.6;cursor:help}
