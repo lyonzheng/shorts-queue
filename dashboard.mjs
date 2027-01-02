@@ -527,6 +527,8 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
         const dayBox = element('input');
         dayBox.type = 'checkbox';
         dayBox.className = 'schedule-checkbox calendar-date-checkbox';
+        // Desktop shows each video's checkbox; a single editable release needs no duplicate day checkbox.
+        dayBox.classList.toggle('single-release', eligible.length === 1);
         dayBox.dataset.selectionDay = key;
         dayBox.setAttribute('aria-label', 'Select all releases on ' + key);
         dayBox.onclick = event => {

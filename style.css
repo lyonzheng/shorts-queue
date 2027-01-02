@@ -353,6 +353,7 @@ main{max-width:1390px;width:100%;padding:24px clamp(14px,3vw,40px) 48px;margin:0
 .calendar-day-header{display:flex;align-items:center;gap:5px}
 .calendar-day-header .calendar-day{flex:1;min-width:0}
 .calendar-date-checkbox{width:16px;height:16px}
+.calendar-date-checkbox.single-release{display:none}
 .day.day-selected{border-color:#598f7d;background:#202e2c}
 .day .calendar-release-item{display:flex;align-items:flex-start;gap:6px}
 .calendar-release-item>div{min-width:0}
@@ -367,6 +368,7 @@ main{max-width:1390px;width:100%;padding:24px clamp(14px,3vw,40px) 48px;margin:0
 .schedule-change-list summary{cursor:pointer;font-size:.85rem;color:#a5e4cd}
 @media(max-width:640px){
   .calendar-day-header{flex-direction:column;gap:1px}
+  .calendar-date-checkbox.single-release{display:block}
   .calendar-date-checkbox{margin:3px 0!important;width:19px!important;height:19px!important}
   .day.day-selected{border-radius:8px;outline:1px solid #598f7d}
   .calendar-agenda li a.schedule-preview-link{display:flex}
