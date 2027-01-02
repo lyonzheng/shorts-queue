@@ -146,7 +146,12 @@ export function bulkVideoUpdate(item, latest, channelId) {
 
 const videoRelease = video => visibility(video) === 'Scheduled' ? video.status.publishAt : video.snippet.publishedAt;
 export function draftEditBlock(clip) {
-  if (clip.videoId || clip.finalSent || clip.review) return 'This draft needs upload verification or review before editing.';
+  if (clip.videoId) return 'Upload exists but has not been verified. Refresh from YouTube or verify it in the queue.';
+  if (clip.review === 'missing') return 'Previous upload is unavailable. Check Studio, then use Prepare reupload in the queue if it is absent.';
+  if (clip.review === 'uncertain') return 'YouTube may have received the upload. Check Studio, then use Prepare reupload only if it is absent.';
+  if (clip.review === 'schedule') return 'The release time passed during upload. Check Studio before preparing a new release in the queue.';
+  if (clip.finalSent) return 'The final upload request was sent, but the result is unconfirmed. Check Studio, then use Prepare reupload in the queue only if it is absent.';
+  if (clip.review) return 'This upload needs review. Check Studio and the queue before editing.';
   if (clip.session) return 'This draft has a started upload. Finish it or review it in the queue before editing.';
   return '';
 }
@@ -946,6 +951,7 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
     const scheduleCount = items.filter(item => item.scheduleEditable).length;
     ui.bulkScheduleTitle.textContent = 'Bulk edit ' + selected.length + ' selected video(s)';
     ui.bulkBlocked.hidden = !blocked.length;
+    ui.bulkReviewQueue.hidden = !blocked.some(item => item.clipKey);
     ui.bulkBlocked.replaceChildren(...blocked.map(item =>
       element('li', item.title + ': ' + (item.editBlock || 'This video cannot be edited on the connected channel.'))));
     ui.bulkTitleAppend.value = ui.bulkDescriptionAppend.value = '';
@@ -961,6 +967,11 @@ export function dashboard(ui, { request, currentClips, currentChannel, uploadSta
   }
 
   ui.calendarReschedule.onclick = ui.contentReschedule.onclick = ui.calendarPreviewActions.onclick = openBulkSchedule;
+  ui.bulkReviewQueue.onclick = () => {
+    if (bulkJob?.saving) return;
+    ui.bulkScheduleDialog.close();
+    navigate('#queue');
+  };
 
   ui.bulkScheduleForm.onsubmit = async event => {
     event.preventDefault();

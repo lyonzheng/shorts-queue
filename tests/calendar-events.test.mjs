@@ -166,3 +166,17 @@ test('selection persists when an upload begins, but the draft becomes blocked in
     assert.equal(f.ui.bulkScheduleApply.disabled, true);
   } finally { f.cleanup(); }
 });
+
+test('unconfirmed final upload is selectable and shows the exact recovery instruction', async () => {
+  const f = fixture();
+  try {
+    f.clips.at(-1).finalSent = true;
+    f.app.render();
+    f.boxes().at(-1).click();
+    assert.equal(f.boxes().at(-1).checked, true);
+    await f.ui.calendarReschedule.click();
+    assert.match(f.ui.bulkBlocked.children[0].textContent, /final upload request.*Prepare reupload/);
+    assert.equal(f.ui.bulkReviewQueue.hidden, false);
+    assert.equal(f.ui.bulkScheduleApply.disabled, true);
+  } finally { f.cleanup(); }
+});

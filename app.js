@@ -1,5 +1,5 @@
 import { DRIVE_SCOPE, driveQueueSync } from './sync.mjs';
-import { dashboard, draftEditBlock, easternClock, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=45';
+import { dashboard, draftEditBlock, easternClock, localVideoPreview, nextDailyRelease, releaseAt, videoPageLink } from './dashboard.mjs?v=46';
 import { CHUNK, clipKey, titleFor, nextOffset, metadataFor, canReorder, canMovePending, movePending, reorderPending, assignReleaseSlots, fileDate } from './queue.mjs?v=34';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
@@ -654,7 +654,7 @@ function renderQueue() {
       link.setAttribute('aria-label', 'View video details for ' + clip.title);
       state.append(link);
     } else {
-      state.textContent = clipIssue(clip) || clip.note || 'Ready';
+      state.textContent = clipIssue(clip) || clip.note || (clip.finalSent ? 'Final upload response unconfirmed — check Studio or resume to verify.' : 'Ready');
       if (clip.offset) {
         const progress = document.createElement('progress');
         progress.max = clip.size;
@@ -666,7 +666,7 @@ function renderQueue() {
     const actions = document.createElement('div');
     actions.className = 'queue-row-actions';
     row.insertCell().append(actions);
-    if (clip.review) {
+    if (clip.review || (!clip.videoId && clip.finalSent)) {
       const studio = document.createElement('a');
       studio.href = 'https://studio.youtube.com/';
       studio.target = '_blank';
@@ -1202,8 +1202,8 @@ function clipIssue(clip) {
 
 async function prepareReupload(key) {
   const clip = clips.find(item => item.key === key);
-  if (!clip?.review) return;
-  if (!confirm('Check YouTube Studio before continuing. Prepare a new upload only if the previous video is absent or you intend to replace it. Continue?')) return;
+  if (!clip || (!clip.review && (clip.videoId || !clip.finalSent))) return;
+  if (!confirm('Confirm that you checked YouTube Studio and the previous video is absent, or that you intentionally want a new upload. This clears saved upload progress but does not delete any YouTube video. Continue?')) return;
   const nextCompleted = { ...completed };
   delete nextCompleted[key];
   if (batch?.keys.includes(key)) {
